@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE wallpapers SYSTEM "gnome-wp-list.dtd">
+<wallpapers>
+  <wallpaper deleted="false">
+    <name>XDE Glass</name>
+    <filename>/usr/local/share/xde/backgrounds/xde-light.png</filename>
+    <filename-dark>/usr/local/share/xde/backgrounds/xde-dark.png</filename-dark>
+    <options>zoom</options>
+  </wallpaper>
+</wallpapers>

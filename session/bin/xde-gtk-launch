@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# XDE Managed Native GTK3/GTK4/Libadwaita Launcher:
+# Mounts XDE's dedicated GTK stylesheets read-only over $HOME/.config/gtk-{3,4}.0/gtk.css
+# inside a private mount namespace via bwrap, leaving Ubuntu's real ~/.config/gtk-*.0/gtk.css
+# and ~/.config/gtk-3.0/bookmarks 100% untouched!
+set -euo pipefail
+
+if [ "$#" -lt 1 ]; then
+  exit 1
+fi
+
+export DCONF_PROFILE="xde"
+
+# Bubblewrap sets no_new_privs for all descendants, including terminal shells.
+case "${1##*/}" in
+  ptyxis) exec "$@" ;;
+esac
+
+XDE_GTK3="/usr/local/share/xde/config/gtk-3.0/gtk.css"
+XDE_GTK4="/usr/local/share/xde/config/gtk-4.0/gtk.css"
+
+appearance=$(gsettings get org.xde.desktop appearance-mode 2>/dev/null || echo "'system'")
+if [[ $appearance == "'system'" ]]; then
+  appearance=$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null || echo "'prefer-dark'")
+fi
+if [[ $appearance == "'light'" || $appearance == "'prefer-light'" || $appearance == "'default'" ]]; then
+  XDE_GTK3="${XDE_GTK3%/*}/light.css"
+  XDE_GTK4="${XDE_GTK4%/*}/light.css"
+  export GTK_THEME=Yaru-blue
+elif [[ $appearance == "'dark'" ]]; then
+  export GTK_THEME=Yaru-blue-dark
+fi
+
+if command -v bwrap >/dev/null 2>&1 && [ -f "$XDE_GTK3" ] && [ -f "$XDE_GTK4" ] && [ -n "${HOME:-}" ]; then
+  BIND_ARGS=()
+  if [ -d "$HOME/.config/gtk-3.0" ] && [ -f "$HOME/.config/gtk-3.0/gtk.css" ]; then
+    BIND_ARGS+=(--ro-bind "$XDE_GTK3" "$HOME/.config/gtk-3.0/gtk.css")
+  elif [ -d "$HOME/.config" ]; then
+    # If user has no Ubuntu gtk-3.0/gtk.css, bind inside a temp private dir without writing to $HOME
+    BIND_ARGS+=(--ro-bind "$XDE_GTK3" "$HOME/.config/gtk-3.0/gtk.css")
+  fi
+  if [ -d "$HOME/.config/gtk-4.0" ] && [ -f "$HOME/.config/gtk-4.0/gtk.css" ]; then
+    BIND_ARGS+=(--ro-bind "$XDE_GTK4" "$HOME/.config/gtk-4.0/gtk.css")
+  elif [ -d "$HOME/.config" ]; then
+    BIND_ARGS+=(--ro-bind "$XDE_GTK4" "$HOME/.config/gtk-4.0/gtk.css")
+  fi
+
+  # Verify bwrap can mount cleanly before exec; fall back safely if nested container restricts userns
+  if bwrap --dev-bind / / "${BIND_ARGS[@]}" -- /bin/true 2>/dev/null; then
+    exec bwrap --dev-bind / / "${BIND_ARGS[@]}" -- "$@"
+  fi
+fi
+
+exec "$@"

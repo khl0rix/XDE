@@ -1,0 +1,66 @@
+#!/bin/bash
+set -eu
+XDE_SHARE=/usr/local/share/xde
+dconf update
+glib-compile-schemas /usr/share/glib-2.0/schemas
+# Generate XDE-only D-Bus activation wrappers for native GTK4/Libadwaita services (active ONLY when XDG_DATA_DIRS starts with /usr/local/share/xde)
+for svc in \
+  org.gnome.Nautilus.service \
+  org.gnome.Ptyxis.service \
+  org.gnome.Settings.service \
+  org.gnome.TextEditor.service \
+  org.gnome.Calculator.service \
+  org.gnome.Loupe.service \
+  org.gnome.Papers.service; do
+  if [ -f "/usr/share/dbus-1/services/$svc" ]; then
+    sed 's|^Exec=|Exec=/usr/local/libexec/xde-gtk-launch |' "/usr/share/dbus-1/services/$svc" \
+      | tee "$XDE_SHARE/dbus-1/services/$svc" >/dev/null
+    chmod 644 "$XDE_SHARE/dbus-1/services/$svc"
+    echo "dbus-1/services/$svc" >>"$XDE_SHARE/generated.list"
+  fi
+done
+
+# Generate XDE-only desktop entry wrappers for managed native GTK apps & Brave (Ubuntu session ignores /usr/local/share/xde)
+# Force DBusActivatable=false so launches ALWAYS pass through xde-gtk-launch's private bwrap GTK3/4 CSS mount!
+for desk in \
+  org.gnome.Nautilus.desktop \
+  org.gnome.Ptyxis.desktop \
+  org.gnome.Settings.desktop \
+  org.gnome.TextEditor.desktop \
+  org.gnome.Calculator.desktop \
+  org.gnome.Loupe.desktop \
+  org.gnome.Papers.desktop \
+  org.gnome.DiskUtility.desktop \
+  org.gnome.Logs.desktop \
+  org.gnome.SystemMonitor.desktop \
+  org.gnome.Calendar.desktop \
+  org.gnome.clocks.desktop \
+  org.gnome.FileRoller.desktop \
+  org.gnome.Software.desktop \
+  org.gnome.Snapshot.desktop \
+  org.gnome.Weather.desktop \
+  org.gnome.Characters.desktop \
+  org.gnome.Contacts.desktop \
+  org.gnome.baobab.desktop \
+  org.gnome.Music.desktop \
+  net.nokyan.Resources.desktop; do
+  if [ -f "/usr/share/applications/$desk" ]; then
+    sed -e 's|^Exec=|Exec=/usr/local/libexec/xde-gtk-launch |' \
+        -e 's|^DBusActivatable=true|DBusActivatable=false|' \
+        "/usr/share/applications/$desk" \
+      | tee "$XDE_SHARE/applications/$desk" >/dev/null
+    chmod 644 "$XDE_SHARE/applications/$desk"
+    echo "applications/$desk" >>"$XDE_SHARE/generated.list"
+  fi
+done
+
+for bdesk in brave-origin.desktop com.brave.Origin.desktop brave-browser.desktop; do
+  if [ -f "/usr/share/applications/$bdesk" ]; then
+    sed -E 's|^Exec=/usr/bin/brave-[a-z-]+|Exec=/usr/local/libexec/xde-brave-launch|' "/usr/share/applications/$bdesk" \
+      | tee "$XDE_SHARE/applications/$bdesk" >/dev/null
+    chmod 644 "$XDE_SHARE/applications/$bdesk"
+    echo "applications/$bdesk" >>"$XDE_SHARE/generated.list"
+  fi
+done
+
+if [[ -f "$XDE_SHARE/generated.list" ]]; then sort -u -o "$XDE_SHARE/generated.list" "$XDE_SHARE/generated.list"; fi

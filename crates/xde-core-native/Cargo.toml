@@ -1,0 +1,13 @@
+[package]
+name = "xde-core-native"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+
+[dependencies]
+image.workspace = true
+libc.workspace = true
+xde-shaders = { path = "../xde-shaders" }

@@ -1,0 +1,28 @@
+window.nautilus-window .sidebar-pane row, window.cc-window .sidebar-pane row {
+    min-height: ${row}px; padding: 0 7px; margin: 1px 5px; border-radius: ${sidebar}px;
+}
+window.nautilus-window .sidebar-pane row:selected, window.cc-window .sidebar-pane row:selected {
+    background-color: $selection; color: white;
+}
+window.nautilus-window .sidebar-pane row:hover:not(:selected),
+window.nautilus-window gridview > child:hover:not(:selected),
+window.nautilus-window columnview listview > row:hover:not(:selected) {
+    background-color: alpha(currentColor, 0.07);
+}
+window.nautilus-window .sidebar-pane row:selected:backdrop,
+window.cc-window .sidebar-pane row:selected:backdrop,
+window.nautilus-window gridview > child:selected:backdrop,
+window.nautilus-window columnview listview > row:selected:backdrop {
+    background-color: #404146; color: #f2f2f5;
+}
+window.nautilus-window .sidebar-pane row image { -gtk-icon-size: 16px; color: #68b4ff; }
+window.nautilus-window .sidebar-pane row:backdrop image { color: #a1a2a7; }
+window.nautilus-window headerbar .nautilus-pathbar button.current-dir { font-weight: 600; }
+window.nautilus-window gridview > child { border-radius: ${sidebar}px; padding: 4px; }
+window.nautilus-window gridview > child label { font-size: ${caption}px; }
+window.nautilus-window gridview > child:selected { background-color: $selection; }
+window.nautilus-window columnview listview > row { min-height: 25px; border-radius: 6px; }
+window.nautilus-window columnview listview > row:selected { background-color: $accent; color: white; }
+window.nautilus-window columnview listview > row:selected .dim-label { opacity: 1; }
+window.nautilus-window columnview header button { font-size: ${small}px; font-weight: 600; }
+window.cc-window preferencesgroup > box > label { font-size: ${body}px; font-weight: 600; }

@@ -1,0 +1,1221 @@
+/* =========================================================================
+ * XDE Baked Core v3 — macOS 27 Carved-Center Liquid Glass UI Stylesheet
+ * ========================================================================= */
+
+/* Native XDE Liquid Glass v6 surfaces own their backdrop, global lens, TOP/BOTTOM white+black edges */
+.xde-glass-boxpointer,
+.popup-menu-boxpointer.xde-glass-boxpointer,
+.candidate-popup-boxpointer.xde-glass-boxpointer {
+    -arrow-rise: 0px !important;
+    -arrow-base: 0px !important;
+    -arrow-border-width: 0px !important;
+    -arrow-background-color: transparent !important;
+    -arrow-border-color: transparent !important;
+    background-color: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+}
+
+.xde-glass-boxpointer .popup-menu-content,
+.xde-glass-boxpointer .candidate-popup-content,
+.xde-glass-surface,
+.popup-menu .popup-menu-content.xde-glass-surface,
+.popup-menu-content.xde-glass-surface,
+.candidate-popup-content.xde-glass-surface,
+.macos-apps-card.xde-glass-surface,
+.xde-toolbar-popover.xde-glass-surface,
+.xde-glass-menu.xde-glass-surface,
+.xde-nc-card.xde-glass-surface,
+.xde-nc-empty-card.xde-glass-surface,
+.xde-bt-card.xde-glass-surface,
+.xde-dock-tooltip.xde-glass-surface,
+.xde-dock-window-picker.xde-glass-surface,
+.xde-spotlight-results.xde-glass-surface {
+    background-color: transparent !important;
+    background-image: none !important;
+    border-color: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+}
+
+/* Native Frosted Liquid Glass Context Menu (Desktop & Dock right-click menus) */
+.xde-glass-menu {
+    border-radius: 14px;
+    padding: 5px;
+    spacing: 1px;
+    min-width: 184px;
+    background-color: rgba(28, 30, 38, 0.56);
+}
+
+.xde-glass-menu-header {
+    font-size: 11px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.56);
+    padding: 4px 10px 3px 10px;
+}
+
+.xde-glass-menu-sep {
+    height: 1px;
+    margin: 4px 8px;
+    background-color: rgba(255, 255, 255, 0.16);
+}
+
+.xde-glass-menu-item {
+    border-radius: 8px;
+    padding: 4px 10px;
+    background-color: transparent;
+    color: rgba(255, 255, 255, 0.96);
+    transition-duration: 90ms;
+}
+
+.xde-glass-menu-item:hover,
+.xde-glass-menu-item:focus {
+    background-color: rgba(10, 132, 255, 0.90);
+    color: #ffffff;
+}
+
+.xde-glass-menu-item.destructive .xde-glass-menu-label {
+    color: #ff6961;
+}
+
+.xde-glass-menu-item.destructive:hover {
+    background-color: rgba(255, 69, 58, 0.88);
+}
+
+.xde-glass-menu-item.destructive:hover .xde-glass-menu-label {
+    color: #ffffff;
+}
+
+.xde-glass-menu-item.disabled {
+    color: rgba(255, 255, 255, 0.42);
+}
+
+.xde-glass-menu-row {
+    spacing: 7px;
+}
+
+.xde-glass-menu-check {
+    width: 13px;
+    font-size: 11px;
+    font-weight: 700;
+    color: rgba(255, 255, 255, 0.92);
+}
+
+.xde-glass-menu-label {
+    font-size: 12.5px;
+    font-weight: 400;
+    color: rgba(255, 255, 255, 0.96);
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+}
+
+.xde-glass-menu-shortcut {
+    font-size: 11px;
+    color: rgba(255, 255, 255, 0.56);
+}
+
+/* Top Bar frosted active capsule highlight (matches 60fps_cc_open.jpg & 60fps_wifi_open.jpg) */
+#panel .panel-button.xde-panel-pill-active {
+    background-color: rgba(255, 255, 255, 0.24) !important;
+    border-radius: 999px !important;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28) !important;
+}
+
+#panel.macos-light-panel .panel-button.xde-panel-pill-active {
+    background-color: rgba(0, 0, 0, 0.14) !important;
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.16) !important;
+}
+
+/* Uniform ~16px visual icons & calibrated ~38-40px center-to-center right-box spacing */
+#panel .panel-button.xde-panel-icon-btn,
+#panel .panel-button.macos-tray-button,
+.xde-panel-icon-btn,
+.macos-tray-button {
+    width: 38px !important;
+    min-width: 38px !important;
+    padding: 0 !important;
+    -natural-hpadding: 11px !important;
+    -minimum-hpadding: 11px !important;
+}
+
+/* =========================================================================
+ * 1. Frameless Floating macOS 27 Control Center (ZERO outer dark box!)
+ * ========================================================================= */
+.xde-cc-root {
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+}
+
+.xde-cc-content {
+    spacing: 11px;
+    padding: 2px;
+}
+
+.xde-cc-row {
+    spacing: 11px;
+}
+
+.xde-cc-left-col {
+    spacing: 9px;
+}
+
+.xde-cc-privacy-pill {
+    border-radius: 999px;
+    padding: 5px 12px;
+    spacing: 7px;
+    background-color: rgba(28, 30, 38, 0.36);
+}
+
+.xde-cc-privacy-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background-color: #7c5cff;
+    box-shadow: 0 0 6px rgba(124, 92, 255, 0.85);
+}
+
+.xde-cc-privacy-label {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.94);
+}
+
+.xde-cc-capsule {
+    border-radius: 26px;
+    min-height: 56px;
+    padding: 0 12px;
+    background-color: rgba(30, 32, 40, 0.42);
+    color: #ffffff;
+}
+
+.xde-cc-capsule-inner {
+    spacing: 10px;
+}
+
+.xde-cc-icon-badge {
+    width: 34px;
+    height: 34px;
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.16);
+    color: rgba(255, 255, 255, 0.92);
+}
+
+.xde-cc-icon-badge.active {
+    background-color: #0a84ff;
+    color: #ffffff;
+    box-shadow: 0 2px 8px rgba(10, 132, 255, 0.45);
+}
+
+.xde-cc-icon-badge.muted {
+    background-color: rgba(255, 255, 255, 0.16);
+}
+
+.xde-cc-pill-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: #ffffff;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.42);
+}
+
+.xde-cc-pill-sub {
+    font-size: 11px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.78);
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.36);
+}
+
+/* 2x2 Now Playing Liquid Glass Card */
+.xde-cc-media-card {
+    border-radius: 26px;
+    padding: 14px;
+    spacing: 4px;
+    background-color: rgba(30, 32, 40, 0.42);
+}
+
+.xde-cc-media-art {
+    width: 48px;
+    height: 48px;
+    border-radius: 12px;
+    background-color: rgba(255, 255, 255, 0.14);
+    color: rgba(255, 255, 255, 0.82);
+}
+
+.xde-cc-media-title {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: #ffffff;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+
+.xde-cc-media-artist {
+    font-size: 11.5px;
+    color: rgba(255, 255, 255, 0.72);
+}
+
+.xde-cc-media-controls {
+    spacing: 14px;
+    margin-top: 8px;
+}
+
+.xde-cc-media-btn {
+    width: 30px;
+    height: 30px;
+    border-radius: 999px;
+    color: rgba(255, 255, 255, 0.92);
+    background-color: transparent;
+}
+
+.xde-cc-media-btn:hover {
+    background-color: rgba(255, 255, 255, 0.16);
+}
+
+/* Circular Crystal Toggle Buttons (illuminated white active crystal look!) */
+.xde-cc-circle-row {
+    spacing: 10px;
+}
+
+.xde-cc-circle-btn {
+    border-radius: 999px;
+    background-color: rgba(30, 32, 40, 0.42);
+    color: rgba(255, 255, 255, 0.94);
+}
+
+.xde-cc-circle-btn.active {
+    color: #14161a;
+}
+
+.xde-cc-focus-pill {
+    border-radius: 28px;
+    min-height: 54px;
+    padding: 0 12px;
+    background-color: rgba(30, 32, 40, 0.42);
+    color: #ffffff;
+}
+
+.xde-cc-focus-pill.active .xde-cc-pill-title,
+.xde-cc-focus-pill.active .xde-cc-pill-sub {
+    color: #14161a;
+    text-shadow: none;
+}
+
+.xde-cc-focus-inner {
+    spacing: 9px;
+}
+
+/* Display & Sound Liquid Glass Sliders */
+.xde-cc-slider-card {
+    border-radius: 24px;
+    padding: 11px 14px 13px 14px;
+    spacing: 8px;
+    background-color: rgba(30, 32, 40, 0.42);
+}
+
+.xde-cc-slider-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.92);
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.40);
+}
+
+.xde-cc-slider-track {
+    border-radius: 999px;
+    background-color: rgba(0, 0, 0, 0.26);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.xde-cc-slider-fill {
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.92);
+}
+
+.xde-cc-slider-icon {
+    color: rgba(24, 28, 36, 0.85);
+}
+
+.xde-cc-slider-thumb {
+    border-radius: 999px;
+    background-color: #ffffff;
+    box-shadow: 0 1px 5px rgba(0, 0, 0, 0.36);
+}
+
+/* Edit Controls Pill & Drawer */
+.xde-cc-edit-pill {
+    border-radius: 999px;
+    padding: 7px 18px;
+    font-size: 12px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.95);
+    background-color: rgba(30, 32, 40, 0.42);
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.40);
+}
+
+.xde-cc-edit-drawer {
+    border-radius: 22px;
+    padding: 12px 14px;
+    spacing: 8px;
+    background-color: rgba(30, 32, 40, 0.48);
+}
+
+.xde-cc-seg-row {
+    spacing: 6px;
+}
+
+.xde-cc-seg-btn {
+    border-radius: 12px;
+    padding: 6px 8px;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.84);
+    background-color: rgba(255, 255, 255, 0.10);
+}
+
+.xde-cc-seg-btn.active {
+    background-color: rgba(255, 255, 255, 0.92);
+    color: #14161a;
+}
+
+.xde-cc-edit-hint {
+    font-size: 10.5px;
+    color: rgba(255, 255, 255, 0.64);
+    padding-top: 2px;
+}
+
+/* =========================================================================
+ * 2. macOS 27 Spotlight Bar + 4 Liquid-Detaching Circular Action Bubbles
+ * ========================================================================= */
+.xde-spotlight-pill {
+    border-radius: 999px;
+    padding: 0 18px;
+    spacing: 12px;
+    background-color: rgba(28, 30, 38, 0.64);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+}
+
+.xde-spotlight-pill.native {
+    background-color: transparent !important;
+    border: none !important;
+}
+
+.xde-spotlight-search-icon {
+    color: rgba(255, 255, 255, 0.84);
+}
+
+.xde-spotlight-entry {
+    font-size: 20px;
+    font-weight: 400;
+    color: #ffffff;
+    background-color: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+    caret-color: #ffffff;
+}
+
+.xde-spotlight-bubble {
+    border-radius: 999px;
+    background-color: rgba(28, 30, 38, 0.62);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    color: rgba(255, 255, 255, 0.90);
+}
+
+.xde-spotlight-bubble.native {
+    background-color: transparent !important;
+    border: none !important;
+}
+
+.xde-spotlight-bubble.active {
+    color: #0a84ff;
+}
+
+.xde-spotlight-results {
+    border-radius: 22px;
+    padding: 8px;
+    background-color: rgba(26, 28, 36, 0.64);
+}
+
+.xde-spotlight-results-list {
+    spacing: 2px;
+}
+
+.xde-spotlight-row {
+    border-radius: 12px;
+    padding: 8px 10px;
+    color: #ffffff;
+    background-color: transparent;
+}
+
+.xde-spotlight-row:hover {
+    background-color: rgba(255, 255, 255, 0.10);
+}
+
+.xde-spotlight-row.selected {
+    background-color: rgba(10, 132, 255, 0.78);
+}
+
+.xde-spotlight-row-inner {
+    spacing: 12px;
+}
+
+.xde-spotlight-row-icon {
+    width: 28px;
+    height: 28px;
+}
+
+.xde-spotlight-row-title {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: #ffffff;
+}
+
+.xde-spotlight-row-sub {
+    font-size: 11px;
+    color: rgba(255, 255, 255, 0.72);
+}
+
+.xde-spotlight-empty {
+    padding: 18px;
+    font-size: 13px;
+    color: rgba(255, 255, 255, 0.65);
+}
+
+/* =========================================================================
+ * 3. Standalone Top-Bar Toolbar Popovers (Wi-Fi / Battery)
+ * ========================================================================= */
+.xde-toolbar-popover {
+    border-radius: 16px;
+    padding: 10px 12px;
+    spacing: 6px;
+    background-color: rgba(28, 30, 38, 0.68);
+}
+
+.xde-pop-header {
+    padding: 2px 4px;
+}
+
+.xde-pop-title {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: #ffffff;
+}
+
+.xde-pop-pct {
+    font-size: 13px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.80);
+}
+
+.xde-pop-section {
+    font-size: 11px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.58);
+    padding: 2px 4px;
+}
+
+.xde-pop-sep {
+    height: 1px;
+    background-color: rgba(255, 255, 255, 0.14);
+    margin: 3px 0;
+}
+
+.xde-pop-net-row {
+    spacing: 9px;
+    padding: 5px 4px;
+}
+
+.xde-pop-net-badge {
+    width: 26px;
+    height: 26px;
+    border-radius: 999px;
+    background-color: #0a84ff;
+    color: #ffffff;
+}
+
+.xde-pop-item-label {
+    font-size: 13px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.94);
+}
+
+.xde-pop-muted-icon {
+    color: rgba(255, 255, 255, 0.62);
+}
+
+.xde-pop-action-row {
+    border-radius: 9px;
+    padding: 6px 8px;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.92);
+    text-align: left;
+    background-color: transparent;
+}
+
+.xde-pop-action-label {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.94);
+    text-align: left;
+}
+
+.xde-pop-net-list {
+    spacing: 2px;
+}
+
+.xde-pop-empty-hint {
+    font-size: 11.5px;
+    color: rgba(255, 255, 255, 0.56);
+    padding: 4px 6px;
+}
+
+.xde-pop-action-row:hover {
+    background-color: rgba(255, 255, 255, 0.14);
+}
+
+.xde-pop-action-row.active {
+    background-color: rgba(10, 132, 255, 0.65);
+}
+
+.xde-pop-mode-inner {
+    spacing: 8px;
+}
+
+.xde-mac-switch {
+    width: 38px;
+    height: 22px;
+    border-radius: 999px;
+    padding: 2px;
+    background-color: rgba(255, 255, 255, 0.24);
+}
+
+.xde-mac-switch.on {
+    background-color: #0a84ff;
+}
+
+.xde-mac-switch-knob {
+    width: 18px;
+    height: 18px;
+    border-radius: 999px;
+    background-color: #ffffff;
+}
+
+.xde-mac-switch.on .xde-mac-switch-knob {
+    margin-left: 16px;
+}
+
+/* =========================================================================
+ * 4. Frameless Right-Edge Notification Center
+ * ========================================================================= */
+.xde-nc-root {
+    background-color: transparent;
+    spacing: 10px;
+}
+
+.xde-nc-header {
+    padding: 2px 6px;
+}
+
+.xde-nc-title {
+    font-size: 17px;
+    font-weight: 700;
+    color: #ffffff;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+}
+
+.xde-nc-clear-pill,
+.xde-nc-edit-pill {
+    border-radius: 999px;
+    padding: 5px 14px;
+    font-size: 12px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.94);
+    background-color: rgba(30, 32, 40, 0.45);
+}
+
+.xde-nc-list {
+    spacing: 9px;
+}
+
+.xde-nc-card,
+.xde-nc-empty-card {
+    border-radius: 20px;
+    padding: 13px 15px;
+    spacing: 4px;
+    background-color: rgba(28, 30, 38, 0.56);
+}
+
+.xde-nc-card-title {
+    font-size: 13px;
+    font-weight: 700;
+    color: #ffffff;
+}
+
+.xde-nc-card-body {
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.82);
+}
+
+.xde-nc-card-close {
+    width: 20px;
+    height: 20px;
+    border-radius: 999px;
+    color: rgba(255, 255, 255, 0.72);
+    background-color: rgba(255, 255, 255, 0.12);
+}
+
+.xde-nc-empty-label {
+    font-size: 13px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.74);
+    padding: 14px 0;
+}
+
+/* =========================================================================
+ * 5. Floating Bluetooth ("AirPods-style") Connection Glass Card
+ * ========================================================================= */
+.xde-bt-card {
+    border-radius: 24px;
+    padding: 12px 15px;
+    spacing: 12px;
+    background-color: rgba(28, 30, 38, 0.58);
+}
+
+.xde-bt-card-icon-wrap {
+    width: 40px;
+    height: 40px;
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.16);
+    color: #ffffff;
+}
+
+.xde-bt-card-title {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: #ffffff;
+}
+
+.xde-bt-card-sub {
+    font-size: 11.5px;
+    color: rgba(255, 255, 255, 0.76);
+}
+
+.xde-bt-card-battery {
+    border-radius: 999px;
+    padding: 3px 9px;
+    font-size: 11.5px;
+    font-weight: 700;
+    color: #30d158;
+    background-color: rgba(48, 209, 88, 0.16);
+}
+
+/* =========================================================================
+ * 6. Built-in XDE Floating macOS 27 Dock (Separated Glass BG + Exact 56/34/44 Proportions)
+ * ========================================================================= */
+.xde-dock-pill {
+    border-radius: 19px;
+    padding: 0px;
+    background-color: rgba(24, 26, 32, 0.24);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+.xde-dock-fg {
+    padding: 0px 10px;
+    background-color: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+}
+
+.xde-picker-scroll {
+    max-height: 152px;
+}
+
+.xde-dock-badge {
+    min-width: 15px;
+    height: 15px;
+    min-height: 15px;
+    max-height: 15px;
+    padding: 1px 4px 0px 4px;
+    border-radius: 999px;
+    font-size: 9.5px;
+    font-weight: 700;
+    color: #ffffff;
+    background-color: #ff3b30;
+    text-align: center;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+}
+
+.xde-dock-badge.single {
+    width: 15px;
+    max-width: 15px;
+    padding: 1px 0px 0px 0px;
+}
+
+.xde-dock-window-picker {
+    border-radius: 16px;
+    padding: 9px 11px 11px 11px;
+    spacing: 6px;
+    background-color: rgba(28, 30, 38, 0.68);
+}
+
+.xde-picker-header {
+    padding: 1px 3px;
+    spacing: 7px;
+}
+
+.xde-picker-title {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #ffffff;
+}
+
+.xde-picker-count {
+    font-size: 11px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.68);
+    padding: 1px 6px;
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.14);
+}
+
+.xde-picker-new-btn {
+    width: 22px;
+    height: 22px;
+    border-radius: 999px;
+    color: rgba(255, 255, 255, 0.90);
+    background-color: rgba(255, 255, 255, 0.14);
+}
+
+.xde-picker-new-btn:hover {
+    background-color: rgba(10, 132, 255, 0.85);
+    color: #ffffff;
+}
+
+.xde-picker-thumb-strip {
+    spacing: 9px;
+}
+
+.xde-picker-thumb-card {
+    border-radius: 12px;
+    padding: 6px;
+    spacing: 6px;
+    background-color: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    transition-duration: 110ms;
+}
+
+.xde-picker-thumb-card:hover {
+    background-color: rgba(255, 255, 255, 0.15);
+    border-color: rgba(255, 255, 255, 0.28);
+}
+
+.xde-picker-thumb-card.focused {
+    background-color: rgba(10, 132, 255, 0.24);
+    border-color: rgba(10, 132, 255, 0.78);
+}
+
+.xde-picker-thumb-bar {
+    spacing: 5px;
+    padding: 0 2px;
+}
+
+.xde-picker-thumb-frame {
+    border-radius: 8px;
+    background-color: rgba(0, 0, 0, 0.28);
+}
+
+.xde-picker-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.25);
+}
+
+.xde-picker-dot.active {
+    background-color: #0a84ff;
+}
+
+.xde-picker-row-label {
+    font-size: 11.5px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.95);
+}
+
+.xde-picker-row-label.minimized {
+    color: rgba(255, 255, 255, 0.58);
+}
+
+.xde-picker-close-btn {
+    width: 18px;
+    height: 18px;
+    border-radius: 999px;
+    color: rgba(255, 255, 255, 0.72);
+    background-color: transparent;
+}
+
+.xde-picker-close-btn:hover {
+    background-color: rgba(255, 255, 255, 0.18);
+    color: #ffffff;
+}
+
+.xde-picker-close-btn.close:hover {
+    background-color: rgba(255, 69, 58, 0.85);
+    color: #ffffff;
+}
+
+.xde-dock-pill.xde-glass-surface {
+    background-color: transparent !important;
+    border: none !important;
+}
+
+.xde-dock-tooltip {
+    border-radius: 11px !important;
+    padding: 5px 12px !important;
+    background-color: rgba(28, 30, 38, 0.56);
+}
+
+.xde-dock-tooltip-label {
+    font-size: 12px !important;
+    font-weight: 600 !important;
+    color: #ffffff !important;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+.xde-dock-min-thumb {
+    border-radius: 6px;
+    background-color: rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.38);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.36);
+}
+
+.xde-dock-min-badge {
+    margin-right: -2px;
+    margin-bottom: -1px;
+}
+
+.xde-dock-items {
+    spacing: 0px;
+}
+
+.xde-dock-item {
+    border-radius: 0px;
+    padding: 0px;
+    margin: 0px;
+    background-color: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+}
+
+.xde-dock-item:hover,
+.xde-dock-item:focus,
+.xde-dock-item:active {
+    background-color: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+}
+
+.xde-dock-dot-zone {
+    background-color: transparent;
+}
+
+.xde-dock-dot {
+    width: 4px;
+    height: 4px;
+    margin: 0px;
+    border-radius: 999px;
+    background-color: transparent;
+}
+
+.xde-dock-dot.running {
+    background-color: rgba(255, 255, 255, 0.94);
+    box-shadow: 0 0 4px rgba(255, 255, 255, 0.45);
+}
+
+.xde-dock-separator {
+    width: 1px;
+    height: 32px;
+    margin: 0 9px;
+    background-color: rgba(255, 255, 255, 0.28);
+}
+
+/* macOS Reveal Desktop subtle screen-perimeter vignette frame (`09_reveal_desk.jpg`) */
+.xde-reveal-vignette {
+    background-color: transparent;
+    border: 2px solid rgba(255, 255, 255, 0.14);
+    box-shadow: inset 0 0 44px rgba(0, 0, 0, 0.46);
+}
+
+/* Built-in Lightweight Clutter Desktop File Layer */
+.xde-desktop-layer {
+    background-color: transparent;
+}
+
+.xde-desktop-icon {
+    border-radius: 12px;
+    padding: 6px 4px;
+    background-color: transparent;
+    border: 1px solid transparent;
+    transition-duration: 130ms;
+}
+
+.xde-desktop-icon:hover {
+    background-color: rgba(255, 255, 255, 0.14);
+    border-color: rgba(255, 255, 255, 0.20);
+}
+
+.xde-desktop-icon:active,
+.xde-desktop-icon.selected {
+    background-color: rgba(10, 132, 255, 0.36);
+    border-color: rgba(120, 190, 255, 0.48);
+}
+
+/* Applications popup Grid / List view toggle & rows */
+.macos-apps-view-toggle {
+    border-radius: 10px;
+    padding: 4px 8px;
+    background-color: rgba(255, 255, 255, 0.10);
+    color: rgba(255, 255, 255, 0.88);
+}
+
+.macos-apps-view-toggle:hover {
+    background-color: rgba(255, 255, 255, 0.20);
+}
+
+.macos-apps-list-row {
+    border-radius: 12px;
+    padding: 6px 10px;
+    background-color: transparent;
+}
+
+.macos-apps-list-row:hover {
+    background-color: rgba(255, 255, 255, 0.12);
+}
+
+.macos-apps-list-row.selected {
+    background-color: rgba(10, 132, 255, 0.68);
+}
+
+.macos-apps-list-inner {
+    spacing: 12px;
+}
+
+.macos-apps-list-title {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: #ffffff;
+}
+
+.macos-apps-list-desc {
+    font-size: 11.5px;
+    color: rgba(255, 255, 255, 0.68);
+}
+
+/* Label-free centered macOS glass OSD pill */
+.macos-osd-slider-only {
+    spacing: 12px;
+    padding: 10px 18px;
+}
+
+.xde-desktop-icon-box {
+    spacing: 4px;
+}
+
+.xde-desktop-icon-label {
+    font-size: 11.5px;
+    font-weight: 500;
+    color: #ffffff;
+    max-width: 88px;
+    text-align: center;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.92);
+}
+
+/* =========================================================================
+ * macOS Fullscreen Menu Bar Hover Reveal & Static Mission Control Spaces Bar
+ * ========================================================================= */
+#panel.macos-fullscreen-panel-revealed {
+    background-color: rgba(14, 15, 20, 0.92) !important;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.38);
+}
+
+#overviewGroup,
+#overviewGroup.xde-macos-mission-control,
+#overview,
+#overview.xde-macos-mission-control,
+.overview-controls {
+    background-color: transparent !important;
+}
+
+.xde-spaces-bar-panel {
+    background-color: rgba(22, 24, 32, 0.42);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.xde-spaces-bar-panel.xde-glass-surface {
+    background-color: transparent !important;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.16) !important;
+}
+
+.xde-spaces-collapsed-row {
+    padding: 0 16px;
+}
+
+.xde-spaces-pills-box {
+    spacing: 10px;
+}
+
+.xde-space-pill {
+    padding: 4px 14px;
+    border-radius: 7px;
+    background-color: transparent;
+    transition-duration: 120ms;
+}
+
+.xde-space-pill:hover {
+    background-color: rgba(255, 255, 255, 0.14);
+}
+
+.xde-space-pill.active {
+    background-color: rgba(255, 255, 255, 0.22);
+    border: 1px solid rgba(255, 255, 255, 0.20);
+}
+
+.xde-space-pill-label {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.95);
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.32);
+}
+
+.xde-spaces-expanded-row {
+    padding: 8px 18px 6px 18px;
+}
+
+.xde-spaces-thumbs-box {
+    spacing: 18px;
+}
+
+.xde-space-slot {
+    spacing: 3px;
+}
+
+.xde-space-thumb-card {
+    border-radius: 6px;
+    border: 1.5px solid rgba(255, 255, 255, 0.28);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.36);
+    background-color: rgba(20, 22, 28, 0.60);
+    transition-duration: 130ms;
+}
+
+.xde-space-thumb-card:hover {
+    border-color: rgba(255, 255, 255, 0.62);
+}
+
+.xde-space-thumb-card.active {
+    border: 2px solid #0a84ff;
+    box-shadow: 0 4px 16px rgba(10, 132, 255, 0.38);
+}
+
+.xde-space-thumb-card.drag-over {
+    border: 2px solid #38b6ff;
+    box-shadow: 0 0 12px rgba(56, 182, 255, 0.55);
+}
+
+.xde-space-thumb-label {
+    font-size: 11.5px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.86);
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.42);
+    max-width: 152px;
+}
+
+.xde-space-thumb-label.active {
+    font-weight: 600;
+    color: #ffffff;
+}
+
+.xde-space-close-btn {
+    border-radius: 999px;
+    background-color: rgba(244, 245, 248, 0.94);
+    border: 1px solid rgba(0, 0, 0, 0.16);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.36);
+    transition-duration: 100ms;
+}
+
+.xde-space-close-btn:hover {
+    background-color: #ffffff;
+}
+
+.xde-space-close-glyph {
+    font-size: 13px;
+    font-weight: 700;
+    color: #2c2e33;
+}
+
+.xde-spaces-add-btn {
+    width: 24px;
+    height: 24px;
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.16);
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    transition-duration: 120ms;
+}
+
+.xde-spaces-add-btn.expanded {
+    width: 30px;
+    height: 30px;
+    margin-right: 4px;
+    background-color: rgba(255, 255, 255, 0.22);
+    border: 1px solid rgba(255, 255, 255, 0.32);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
+}
+
+.xde-spaces-add-btn:hover {
+    background-color: rgba(255, 255, 255, 0.34);
+}
+
+.xde-spaces-add-glyph {
+    font-size: 15px;
+    font-weight: 500;
+    color: #ffffff;
+}
+
+.xde-spaces-add-glyph.expanded {
+    font-size: 18px;
+    font-weight: 400;
+}
+
+.xde-spaces-add-peek {
+    border-radius: 6px 0 0 6px;
+    background-color: rgba(255, 255, 255, 0.16);
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    border-right: none;
+}
+
+/* =========================================================================
+ * Baked Plugin Parity: Window Tiling Glass Preview & System Overlay Surfaces
+ * ========================================================================= */
+.xde-tile-preview {
+    background-color: rgba(120, 175, 255, 0.14);
+    border: 1.5px solid rgba(255, 255, 255, 0.34);
+    border-radius: 18px;
+    box-shadow: none;
+}
+
+.switcher-list.xde-glass-surface,
+.workspace-switcher.xde-glass-surface,
+.modal-dialog.xde-glass-surface,
+.prompt-dialog.xde-glass-surface,
+.run-dialog.xde-glass-surface,
+.notification-banner.xde-glass-surface,
+.screenshot-ui-panel.xde-glass-surface,
+.resize-popup.xde-glass-surface {
+    background-color: transparent !important;
+    border-color: transparent !important;
+    box-shadow: none !important;
+}
+
+#panel .panel-button.macos-battery-button {
+    padding: 0;
+}
+
+#panel .macos-battery-pill {
+    margin: 0 1px;
+}

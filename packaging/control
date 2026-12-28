@@ -1,0 +1,9 @@
+Package: xde-desktop
+Version: @VERSION@
+Architecture: amd64
+Maintainer: XDE Project <xde@localhost>
+Section: x11
+Priority: optional
+Depends: gnome-shell (>= 50), gnome-shell (<< 51), gnome-session-bin, gdm3, libmutter-18-0, gir1.2-mutter-18, yaru-theme-gnome-shell, yaru-theme-gtk, bubblewrap, dconf-cli, fonts-inter, libglib2.0-bin, dbus-user-session, systemd
+Description: XDE Wayland desktop for Ubuntu 26.04
+ GNOME Shell mode with a native glass renderer and adaptive icons.

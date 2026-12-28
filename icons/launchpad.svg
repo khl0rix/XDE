@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="bg" x1="0.18" y1="0" x2="0.82" y2="1">
+      <stop offset="0%" stop-color="#f7f9fc"/>
+      <stop offset="55%" stop-color="#e5eaf2"/>
+      <stop offset="100%" stop-color="#cfd6e3"/>
+    </linearGradient>
+    <radialGradient id="domeSheen" cx="0.28" cy="0.16" r="0.68">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.72"/>
+      <stop offset="55%" stop-color="#ffffff" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.0"/>
+    </radialGradient>
+    <linearGradient id="tileShade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.28"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.0"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.12"/>
+    </linearGradient>
+    <linearGradient id="fresnelRim" x1="0.12" y1="0.02" x2="0.88" y2="0.98">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.96"/>
+      <stop offset="28%" stop-color="#ffffff" stop-opacity="0.46"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.16"/>
+      <stop offset="74%" stop-color="#ffffff" stop-opacity="0.38"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.78"/>
+    </linearGradient>
+    <linearGradient id="innerMeniscus" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.48"/>
+      <stop offset="45%" stop-color="#ffffff" stop-opacity="0.0"/>
+      <stop offset="100%" stop-color="#a6b4cc" stop-opacity="0.14"/>
+    </linearGradient>
+    <filter id="tileShadow" x="-15%" y="-15%" width="130%" height="140%">
+      <feDropShadow dx="0" dy="1.4" stdDeviation="1.4" flood-color="#1c2433" flood-opacity="0.20"/>
+    </filter>
+    <clipPath id="squircle">
+      <path d="M 64,6 C 108,6 122,20 122,64 C 122,108 108,122 64,122 C 20,122 6,108 6,64 C 6,20 20,6 64,6 Z"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#squircle)">
+    <rect x="6" y="6" width="116" height="116" fill="url(#bg)"/>
+    <rect x="6" y="6" width="116" height="116" fill="url(#domeSheen)"/>
+    <!-- 3x3 macOS Launchpad colorful liquid-glass tiles -->
+    <g filter="url(#tileShadow)">
+      <!-- Row 1 -->
+      <rect x="24" y="24" width="22" height="22" rx="6" fill="#ff5f56"/>
+      <rect x="24" y="24" width="22" height="22" rx="6" fill="url(#tileShade)"/>
+      <rect x="53" y="24" width="22" height="22" rx="6" fill="#ffbd2e"/>
+      <rect x="53" y="24" width="22" height="22" rx="6" fill="url(#tileShade)"/>
+      <rect x="82" y="24" width="22" height="22" rx="6" fill="#27c93f"/>
+      <rect x="82" y="24" width="22" height="22" rx="6" fill="url(#tileShade)"/>
+      <!-- Row 2 -->
+      <rect x="24" y="53" width="22" height="22" rx="6" fill="#32ade6"/>
+      <rect x="24" y="53" width="22" height="22" rx="6" fill="url(#tileShade)"/>
+      <rect x="53" y="53" width="22" height="22" rx="6" fill="#007aff"/>
+      <rect x="53" y="53" width="22" height="22" rx="6" fill="url(#tileShade)"/>
+      <rect x="82" y="53" width="22" height="22" rx="6" fill="#5856d6"/>
+      <rect x="82" y="53" width="22" height="22" rx="6" fill="url(#tileShade)"/>
+      <!-- Row 3 -->
+      <rect x="24" y="82" width="22" height="22" rx="6" fill="#ff2d55"/>
+      <rect x="24" y="82" width="22" height="22" rx="6" fill="url(#tileShade)"/>
+      <rect x="53" y="82" width="22" height="22" rx="6" fill="#af52de"/>
+      <rect x="53" y="82" width="22" height="22" rx="6" fill="url(#tileShade)"/>
+      <rect x="82" y="82" width="22" height="22" rx="6" fill="#ff9500"/>
+      <rect x="82" y="82" width="22" height="22" rx="6" fill="url(#tileShade)"/>
+    </g>
+    <!-- Soft inner curved meniscus ring -->
+    <path d="M 64,9 C 105.5,9 119,22.5 119,64 C 119,105.5 105.5,119 64,119 C 22.5,119 9,105.5 9,64 C 9,22.5 22.5,9 64,9 Z" fill="none" stroke="url(#innerMeniscus)" stroke-width="4.5"/>
+  </g>
+  <!-- Crisp dual-corner iOS 26 / macOS 26 Liquid Glass specular Fresnel rim -->
+  <path d="M 64,7.2 C 107.2,7.2 120.8,20.8 120.8,64 C 120.8,107.2 107.2,120.8 64,120.8 C 20.8,120.8 7.2,107.2 7.2,64 C 7.2,20.8 20.8,7.2 64,7.2 Z" fill="none" stroke="url(#fresnelRim)" stroke-width="2.1"/>
+  <!-- Hairline porcelain outer contact edge -->
+  <path d="M 64,6.3 C 107.8,6.3 121.7,20.2 121.7,64 C 121.7,107.8 107.8,121.7 64,121.7 C 20.2,121.7 6.3,107.8 6.3,64 C 6.3,20.2 20.2,6.3 64,6.3 Z" fill="none" stroke="#000000" stroke-opacity="0.16" stroke-width="0.9"/>
+</svg>

@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <!-- Soft frosted translucent body gradient (horizontal depth + milky rim) -->
+    <linearGradient id="bodyH" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#dfe4ec" stop-opacity="0.72"/>
+      <stop offset="16%" stop-color="#b4bcc8" stop-opacity="0.46"/>
+      <stop offset="50%" stop-color="#9ca5b4" stop-opacity="0.38"/>
+      <stop offset="84%" stop-color="#b8c0cc" stop-opacity="0.48"/>
+      <stop offset="100%" stop-color="#e4e9f2" stop-opacity="0.74"/>
+    </linearGradient>
+    <!-- Vertical luminosity: subtle smoky top fading into soft bright frosted bottom -->
+    <linearGradient id="bodyV" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.18"/>
+      <stop offset="55%" stop-color="#d8dee8" stop-opacity="0.12"/>
+      <stop offset="84%" stop-color="#eef2f8" stop-opacity="0.46"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.82"/>
+    </linearGradient>
+    <!-- Soft recessed mouth cavity gradient -->
+    <linearGradient id="mouthBg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#4b5260" stop-opacity="0.62"/>
+      <stop offset="55%" stop-color="#697180" stop-opacity="0.44"/>
+      <stop offset="100%" stop-color="#a8b1bf" stop-opacity="0.34"/>
+    </linearGradient>
+    <!-- Crisp bright elliptical top rim stroke -->
+    <linearGradient id="rimStroke" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.82"/>
+      <stop offset="50%" stop-color="#e8edf5" stop-opacity="0.74"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.98"/>
+    </linearGradient>
+    <!-- Outer side glass contour sheen -->
+    <linearGradient id="sideRim" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.62"/>
+      <stop offset="65%" stop-color="#d7deea" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.78"/>
+    </linearGradient>
+    <!-- Soft inner bottom bounce light -->
+    <radialGradient id="bottomGlow" cx="50%" cy="94%" r="52%" fx="50%" fy="96%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.68"/>
+      <stop offset="55%" stop-color="#eef2f8" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.0"/>
+    </radialGradient>
+    <clipPath id="binClip">
+      <path d="M 10.6 9.8 L 53.4 9.8 L 47.6 54.4 C 47.1 58.6 44.3 61.5 40.0 61.5 L 24.0 61.5 C 19.7 61.5 16.9 58.6 16.4 54.4 Z"/>
+    </clipPath>
+  </defs>
+  <g transform="translate(-5.76 1.85) scale(1.18 0.965)">
+
+  <!-- Subtle dark contact base shadow -->
+  <ellipse cx="32" cy="61.2" rx="14.5" ry="1.8" fill="#000000" fill-opacity="0.26"/>
+
+  <!-- Tapered frosted translucent glass body (shared empty/full outer silhouette) -->
+  <g clip-path="url(#binClip)">
+    <path d="M 10.5 7.5 L 53.5 7.5 L 47.6 54.4 C 47.1 58.6 44.3 61.5 40.0 61.5 L 24.0 61.5 C 19.7 61.5 16.9 58.6 16.4 54.4 Z" fill="url(#bodyH)"/>
+    <path d="M 10.5 7.5 L 53.5 7.5 L 47.6 54.4 C 47.1 58.6 44.3 61.5 40.0 61.5 L 24.0 61.5 C 19.7 61.5 16.9 58.6 16.4 54.4 Z" fill="url(#bodyV)"/>
+    <rect x="10" y="34" width="44" height="28" fill="url(#bottomGlow)"/>
+    <!-- Subtle inner refraction highlight bands along left & right walls -->
+    <path d="M 12.2 12 L 15.2 12 L 19.8 55.2 L 17.6 55.2 Z" fill="#ffffff" fill-opacity="0.16"/>
+    <path d="M 48.8 12 L 51.8 12 L 46.4 55.2 L 44.2 55.2 Z" fill="#ffffff" fill-opacity="0.18"/>
+  </g>
+
+  <!-- Fine outer glass edge stroke -->
+  <path d="M 10.8 8.0 L 16.4 54.4 C 16.9 58.6 19.7 61.3 24.0 61.3 L 40.0 61.3 C 44.3 61.3 47.1 58.6 47.6 54.4 L 53.2 8.0"
+        fill="none" stroke="url(#sideRim)" stroke-width="0.7" stroke-linejoin="round"/>
+
+  <!-- Elliptical / stadium mouth opening -->
+  <rect x="10.4" y="2.8" width="43.2" height="9.2" rx="8" ry="4.6" fill="url(#mouthBg)"/>
+  <!-- Inner dark rim hairline -->
+  <rect x="11.2" y="3.6" width="41.6" height="7.6" rx="7.2" ry="3.8" fill="none" stroke="#181c24" stroke-opacity="0.28" stroke-width="0.9"/>
+  <!-- Crisp bright elliptical top lip -->
+  <rect x="10.4" y="2.8" width="43.2" height="9.2" rx="8" ry="4.6" fill="none" stroke="url(#rimStroke)" stroke-width="1.05"/>
+  </g>
+</svg>

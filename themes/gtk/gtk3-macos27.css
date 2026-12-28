@@ -1,0 +1,613 @@
+window {
+    font-family: Inter, "Noto Sans CJK SC", sans-serif;
+    font-size: 10pt;
+}
+window headerbar .title { font-weight: 600; }
+window .caption, window .subtitle { font-size: 9pt; }
+window .monospace { font-family: monospace; }
+
+/* =========================================================================
+ * macOS Frosted Glass Visual Polish + Clean Aligned HeaderBar + CMY Dots
+ * GTK3 & Chromium GTK titlebars
+ * ========================================================================= */
+
+/* Global unified 40px macOS-style window titlebar (GTK3, Chromium & Mutter SSD) */
+headerbar,
+.titlebar,
+.default-decoration,
+.ssd .titlebar,
+window.ssd headerbar.titlebar,
+headerbar.default-decoration {
+    min-height: 40px;
+    background-color: transparent;
+    padding-left: 10px;
+    padding-right: 10px;
+    border: none;
+    box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+}
+
+headerbar .title,
+.titlebar .title,
+.ssd .titlebar .title {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.92);
+}
+
+headerbar .left,
+.titlebar .left {
+    margin-left: 4px;
+}
+
+headerbar .right,
+.titlebar .right {
+    margin-right: 4px;
+}
+
+headerbar:backdrop,
+.titlebar:backdrop,
+.default-decoration:backdrop,
+.ssd .titlebar:backdrop,
+window.ssd headerbar.titlebar:backdrop {
+    background-color: transparent;
+}
+
+/* Clean macOS borderless toolbar buttons at rest (matching GTK4) */
+headerbar button:not(.titlebutton),
+.titlebar button:not(.titlebutton) {
+    min-height: 26px;
+    min-width: 26px;
+    padding: 0 7px;
+    margin: 0 1px;
+    border-radius: 9999px;
+    background-color: transparent;
+    border: 1px solid transparent;
+    box-shadow: none;
+    transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+headerbar button:not(.titlebutton):hover,
+.titlebar button:not(.titlebutton):hover {
+    background-color: rgba(255, 255, 255, 0.11);
+    border-color: rgba(255, 255, 255, 0.08);
+}
+
+headerbar button:not(.titlebutton):checked,
+headerbar button:not(.titlebutton):active,
+.titlebar button:not(.titlebutton):checked,
+.titlebar button:not(.titlebutton):active {
+    background-color: rgba(255, 255, 255, 0.16);
+    border-color: rgba(255, 255, 255, 0.12);
+}
+
+headerbar .linked,
+.titlebar .linked {
+    background-color: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 9999px;
+    padding: 1px;
+}
+
+headerbar .linked > button:not(.titlebutton),
+.titlebar .linked > button:not(.titlebutton) {
+    min-height: 24px;
+    margin: 0;
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+    border-radius: 9999px;
+}
+
+/* Global unified macOS 27 traffic-light window controls — 14px diameter, 23px center-to-center (14 + 9 = 23) */
+headerbar button.titlebutton,
+.titlebar button.titlebutton,
+headerbar button.titlebutton.minimize,
+headerbar button.titlebutton.maximize,
+headerbar button.titlebutton.close,
+.titlebar button.titlebutton.minimize,
+.titlebar button.titlebutton.maximize,
+.titlebar button.titlebutton.close {
+    min-width: 14px;
+    min-height: 14px;
+    padding: 0;
+    margin: 0 4.5px;
+    border-radius: 9999px;
+    border: none;
+    color: transparent;
+    -gtk-icon-shadow: none;
+    transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
+}
+
+headerbar button.titlebutton image,
+.titlebar button.titlebutton image {
+    padding: 0;
+    margin: 0;
+    -gtk-icon-transform: scale(0.62);
+}
+
+headerbar button.titlebutton.minimize,
+.titlebar button.titlebutton.minimize {
+    background-color: #febc2e;
+    box-shadow: inset 0 0 0 1px rgba(216, 158, 36, 0.55);
+}
+
+headerbar button.titlebutton.maximize,
+.titlebar button.titlebutton.maximize {
+    background-color: #28c840;
+    box-shadow: inset 0 0 0 1px rgba(26, 171, 41, 0.55);
+}
+
+headerbar button.titlebutton.close,
+.titlebar button.titlebutton.close {
+    background-color: #ff5f57;
+    box-shadow: inset 0 0 0 1px rgba(224, 68, 62, 0.55);
+}
+
+headerbar button.titlebutton:hover,
+.titlebar button.titlebutton:hover {
+    color: rgba(0, 0, 0, 0.68);
+}
+
+headerbar button.titlebutton.minimize:active,
+.titlebar button.titlebutton.minimize:active {
+    background-color: #d89e24;
+}
+
+headerbar button.titlebutton.maximize:active,
+.titlebar button.titlebutton.maximize:active {
+    background-color: #1aab29;
+}
+
+headerbar button.titlebutton.close:active,
+.titlebar button.titlebutton.close:active {
+    background-color: #dc4039;
+}
+
+headerbar:backdrop button.titlebutton,
+.titlebar:backdrop button.titlebutton {
+    background-color: rgba(160, 160, 168, 0.32);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+    color: transparent;
+}
+
+/* =========================================================================
+ * macOS Frosted Glass Right-Click Context Menus (GTK3 — single BMS rim)
+ * ========================================================================= */
+
+menu,
+.menu,
+.context-menu,
+popover.background,
+menu.desktopmenu,
+.csd menu.desktopmenu {
+    min-width: 196px;
+    margin: 0;
+    background-color: rgba(255, 255, 255, 0.012);
+    background-image: none;
+    border-radius: 14px;
+    border: none;
+    box-shadow: none;
+    text-shadow: none;
+    padding: 5px;
+    font-size: 13px;
+}
+
+window.popup,
+window.popup.background,
+window.popup.csd,
+window.popup decoration,
+.csd.popup,
+.csd.popup decoration,
+.desktopmenu.csd.popup,
+.desktopmenu.csd.popup decoration {
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    margin: 0;
+    padding: 0;
+    border-radius: 14px;
+}
+
+menu menuitem,
+.menu menuitem,
+.context-menu menuitem,
+menu.desktopmenu menuitem,
+menu.desktopmenu menuitem:dir(ltr),
+menu.desktopmenu menuitem:dir(rtl),
+menu.desktopmenu menuitem:first-child,
+menu.desktopmenu menuitem:last-child {
+    border-radius: 8px;
+    padding: 1px 8px;
+    margin: 0;
+    min-height: 16px;
+    font-size: 11.5px;
+    font-weight: 400;
+    letter-spacing: -0.008em;
+    color: rgba(255, 255, 255, 0.96);
+    transition: background-color 120ms ease;
+}
+
+menu.desktopmenu menuitem label,
+menu menuitem label {
+    margin: 0;
+    padding: 0;
+}
+
+menu.desktopmenu menuitem check,
+menu.desktopmenu menuitem radio {
+    min-width: 0;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+}
+
+menu menuitem:hover,
+.menu menuitem:hover,
+.context-menu menuitem:hover,
+menu.desktopmenu menuitem:hover {
+    background-color: rgba(10, 132, 255, 0.92);
+    color: #ffffff;
+}
+
+menu separator,
+.menu separator,
+.context-menu separator,
+menu.desktopmenu separator,
+menu.desktopmenu separator:dir(ltr),
+menu.desktopmenu separator:dir(rtl) {
+    background-color: rgba(255, 255, 255, 0.18);
+    min-height: 1px;
+    margin: 2px 8px;
+}
+
+/* =========================================================================
+ * macOS Aqua Selection & Sleek Thin Scrollbars (aligned with GTK4)
+ * ========================================================================= */
+selection {
+    background-color: #3f638b;
+    color: #ffffff;
+}
+
+scrollbar slider {
+    min-width: 6px;
+    min-height: 6px;
+    border-radius: 9999px;
+    background-color: rgba(255, 255, 255, 0.22);
+}
+
+scrollbar slider:hover {
+    background-color: rgba(255, 255, 255, 0.38);
+}
+
+/* Native window materials — keep Files and browser decoration rules independent. */
+
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) {
+    background-color: rgba(27, 28, 32, 0.84);
+    color: rgba(255, 255, 255, 0.92);
+    border-radius: 0px;
+    outline: none;
+    font-size: 13px;
+    transition: background-color 180ms ease;
+}
+
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip):backdrop {
+    background-color: #1c1d21;
+}
+
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) decoration,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip):backdrop decoration {
+    border-radius: 0px;
+    border: none;
+    box-shadow: 0 0 0 14px transparent;
+}
+
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip).maximized decoration,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip).fullscreen decoration {
+    box-shadow: none;
+}
+
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) placessidebar,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) .sidebar {
+    background-color: rgba(25, 27, 34, 0.64);
+    color: rgba(255, 255, 255, 0.92);
+    box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.08);
+    transition: background-color 180ms ease;
+}
+
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) placessidebar:backdrop,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) .sidebar:backdrop {
+    background-color: #24252a;
+}
+
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) placessidebar list,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) .sidebar list {
+    background-color: transparent;
+}
+
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) headerbar {
+    background-image: none;
+    background-color: rgba(32, 34, 41, 0.78);
+    color: rgba(255, 255, 255, 0.92);
+    transition: background-color 180ms ease;
+}
+
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) headerbar:backdrop {
+    background-color: #212226;
+}
+
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) .sidebar-pane headerbar,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) .sidebar-pane headerbar:backdrop,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) sheet headerbar,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) sheet headerbar:backdrop,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) .sidebar headerbar,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) .sidebar headerbar:backdrop {
+    background-color: transparent;
+}
+
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) popover.background,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) menu {
+    margin: 0;
+    background-image: none;
+    background-color: rgba(32, 33, 38, 0.62);
+    color: rgba(255, 255, 255, 0.94);
+    border-radius: 12px;
+    border: none;
+    text-shadow: none;
+    box-shadow: none;
+}
+
+window.popup.csd:not(.chromium) menu {
+    margin: 0;
+    background-image: none;
+    background-color: rgba(32, 33, 38, 0.62);
+    color: rgba(255, 255, 255, 0.94);
+    border-radius: 12px;
+    border: none;
+    text-shadow: none;
+    box-shadow: none;
+}
+
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip).dialog,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip).messagedialog,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip).filechooser {
+    background-color: rgba(24, 26, 34, 0.22);
+    background-image: none;
+    border-radius: 20px;
+    border: none;
+    text-shadow: none;
+    box-shadow: none;
+}
+
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip).dialog headerbar,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip).messagedialog headerbar {
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+}
+
+window.dialog .dialog-action-area button,
+window.messagedialog .dialog-action-area button {
+    background-color: rgba(255, 255, 255, 0.14);
+    background-image: none;
+    color: rgba(255, 255, 255, 0.95);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 999px;
+    padding: 5px 18px;
+    margin: 4px 4px;
+    min-height: 28px;
+    font-weight: 500;
+    box-shadow: none;
+}
+
+window.dialog .dialog-action-area button:hover,
+window.messagedialog .dialog-action-area button:hover {
+    background-color: rgba(255, 255, 255, 0.22);
+}
+
+window.dialog .dialog-action-area button.suggested-action,
+window.dialog .dialog-action-area button.default,
+window.messagedialog .dialog-action-area button.suggested-action,
+window.messagedialog .dialog-action-area button.default {
+    background-color: #0a84ff;
+    border-color: rgba(255, 255, 255, 0.22);
+    color: #ffffff;
+    font-weight: 600;
+}
+
+/* DING uses a GTK3 menu in a separate popup window. Keep zero margin & shadow so BMS refraction owns the clean rounded rim with no corner bleed. */
+window.popup.desktopmenu,
+window.popup.desktopmenu decoration,
+window.popup.csd.desktopmenu,
+window.popup.csd.desktopmenu decoration {
+    background-image: none;
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+    margin: 0;
+    padding: 0;
+    border-radius: 12px;
+}
+window.popup.csd.desktopmenu menu.desktopmenu,
+window.desktopmenu menu.desktopmenu,
+menu.desktopmenu {
+    min-width: 184px;
+    margin: 0;
+    background-image: none;
+    background-color: rgba(30, 31, 36, 0.56);
+    border-radius: 12px;
+    border: none;
+    box-shadow: none;
+    padding: 5px;
+    text-shadow: none;
+}
+window.desktopmenu menu.desktopmenu menuitem, menu.desktopmenu > menuitem:dir(ltr),
+menu.desktopmenu > menuitem:dir(rtl) {
+    min-height: 20px;
+    min-width: 168px;
+    border-radius: 7px;
+    padding: 1px 8px;
+    text-shadow: none;
+}
+window.desktopmenu menu.desktopmenu separator { margin: 3px 8px; }
+
+/* AURORA_MACOS_IBUS_CANDIDATE: exact macOS Tahoe Colorless Liquid Glass Long-Capsule IBus bar */
+@define-color theme_selected_bg_color #0a84ff;
+@define-color theme_selected_fg_color #ffffff;
+
+#IBusCandidate,
+window#IBusCandidate,
+window.popup#IBusCandidate {
+    background-color: rgba(255, 255, 255, 0.012);
+    background-image: none;
+    color: rgba(255, 255, 255, 0.96);
+    border: none;
+    border-radius: 16px;
+    padding: 0;
+    margin: 0;
+    box-shadow: none;
+    font-family: Inter, "SF Pro Text", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+    font-size: 13px;
+}
+
+#IBusCandidate > box,
+window#IBusCandidate > box {
+    background-color: transparent;
+    border-radius: 16px;
+    padding: 4px 6px;
+    margin: 0;
+    border: none;
+}
+
+/* Hide legacy IBus 6px gray left drag handle */
+#IBusHandle,
+#IBusCandidate #IBusHandle,
+#IBusCandidate widget#IBusHandle {
+    background: transparent;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    opacity: 0;
+    min-width: 0;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+}
+
+#IBusCandidate eventbox {
+    background-color: transparent;
+    border-radius: 999px;
+    padding: 0 1px;
+    margin: 0;
+}
+
+#IBusCandidate label {
+    color: rgba(255, 255, 255, 0.96);
+    padding: 2px 8px;
+    margin: 0;
+    border-radius: 999px;
+    font-family: Inter, "SF Pro Text", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: 0.01em;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.34);
+}
+
+#IBusCandidate label:selected,
+#IBusCandidate .selected {
+    background-color: #0a84ff;
+    color: #ffffff;
+    font-weight: 600;
+    border-radius: 999px;
+    text-shadow: none;
+}
+
+/* Avoid cold SVG icon sandbox (bwrap/glycin) popup delay on candidate page buttons */
+#IBusCandidate button {
+    background: transparent;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    min-width: 18px;
+    min-height: 18px;
+    padding: 2px;
+    margin: 0 1px;
+    border-radius: 999px;
+    color: rgba(255, 255, 255, 0.62);
+}
+
+#IBusCandidate button image {
+    -gtk-icon-transform: scale(0.8);
+}
+
+#IBusCandidate button:hover {
+    background-color: rgba(255, 255, 255, 0.16);
+    color: #ffffff;
+}
+
+#IBusCandidate button:disabled {
+    color: rgba(255, 255, 255, 0.24);
+}
+
+#IBusCandidate separator {
+    background-color: rgba(255, 255, 255, 0.16);
+    min-height: 1px;
+    min-width: 1px;
+    margin: 3px 4px;
+}
+
+/* =========================================================================
+ * XDE macOS 27 Upgrade — Seamless Sidebar, Finder Density & Pill HeaderBar
+ * ========================================================================= */
+placessidebar.sidebar,
+.sidebar list {
+    margin: 0;
+    border-radius: 0;
+}
+
+placessidebar row,
+.sidebar row {
+    min-height: 32px;
+    padding: 0 8px;
+    font-size: 13px;
+    border-radius: 8px;
+}
+
+headerbar button:not(.titlebutton),
+headerbar entry {
+    border-radius: 999px;
+}
+
+popover.background {
+    border-radius: 14px;
+    border: none;
+    background-color: rgba(28, 30, 38, 0.62);
+}
+
+/* Generated by scripts/render-theme.py */
+window { font-family: "Inter", "Noto Sans CJK SC", sans-serif; font-size: 13px; }
+window headerbar label.title, window headerbar .title { font-weight: 600; }
+window headerbar .subtitle, window .caption { font-size: 11px; }
+window headerbar button:not(.close):not(.maximize):not(.minimize) {
+    transition: background-color 110ms ease-out;
+}
+window popover > contents, window menu { border-radius: 16px; padding: 5px; }
+window popover modelbutton, window menu menuitem { min-height: 24px; padding: 1px 9px; border-radius: 8px; }
+window popover modelbutton:hover, window menu menuitem:hover { background-color: #0a74df; color: white; }
+window entry:not(.flat), window spinbutton { border-radius: 8px; }
+window entry selection, window textview text selection { background-color: #0a74df; color: white; }
+window scrollbar slider { min-width: 6px; min-height: 6px; border-radius: 8px; }
+window scrollbar.vertical slider { min-height: 36px; }
+window scrollbar.horizontal slider { min-width: 36px; }
+window .navigation-sidebar row, window placessidebar row {
+    min-height: 28px; border-radius: 10px; padding: 0 6px;
+}
+window .navigation-sidebar row:selected, window placessidebar row:selected { background-color: rgba(95, 145, 208, 0.32); }
+window headerbar button.flat:not(.close):not(.maximize):not(.minimize) { border-radius: 999px; }
+window headerbar button.flat:hover:not(.close):not(.maximize):not(.minimize) { background-color: alpha(currentColor, 0.09); }
+window headerbar:backdrop label.title { opacity: 0.68; }
+window entry:focus { box-shadow: 0 0 0 2px alpha(#0a74df, 0.38); }
+window .navigation-sidebar row:selected:backdrop { background-color: alpha(currentColor, 0.12); }

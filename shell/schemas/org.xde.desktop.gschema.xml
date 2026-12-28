@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.xde.desktop" path="/org/xde/desktop/">
+    <key name="desktop-positions" type="a{s(ii)}">
+      <default>{}</default>
+      <summary>Desktop file positions relative to the primary monitor</summary>
+    </key>
+    <key name="enable-dock" type="b">
+      <default>true</default>
+      <summary>Enable built-in XDE Liquid Glass Dock</summary>
+    </key>
+    <key name="dock-icon-size" type="i">
+      <default>36</default>
+      <summary>Dock icon size in logical pixels</summary>
+    </key>
+    <key name="dock-intellihide" type="b">
+      <default>false</default>
+      <summary>Auto-hide Dock on maximized windows (fullscreen always hides Dock)</summary>
+    </key>
+    <key name="dock-magnification" type="b">
+      <default>false</default>
+      <summary>Enable subtle parabolic macOS Dock icon magnification on hover</summary>
+    </key>
+    <key name="glass-clarity-mode" type="s">
+      <default>'balanced'</default>
+      <summary>Liquid Glass v3 clarity preset: clear | balanced | frosted</summary>
+    </key>
+    <key name="icon-style" type="s">
+      <default>'default'</default>
+      <summary>macOS 27 app icon finish: default | dark | clear</summary>
+    </key>
+    <key name="spotlight-shortcut" type="as">
+      <default>['&lt;Alt&gt;space']</default>
+      <summary>Keybinding to toggle XDE macOS 27 Spotlight bar (keeps Super+Space free for Rime IME)</summary>
+    </key>
+    <key name="enable-bluetooth-card" type="b">
+      <default>true</default>
+      <summary>Show floating macOS 27 Liquid Glass card when a Bluetooth headset/device connects</summary>
+    </key>
+    <key name="enable-pointer-sheen" type="b">
+      <default>false</default>
+      <summary>Enable interactive pointer-reactive specular sweep on Liquid Glass surfaces</summary>
+    </key>
+    <key name="enable-desktop-icons" type="b">
+      <default>true</default>
+      <summary>Enable lightweight built-in Clutter desktop icons layer</summary>
+    </key>
+    <key name="enable-sni-tray" type="b">
+      <default>true</default>
+      <summary>Enable built-in StatusNotifierItem system tray (WeChat, Bowel, etc.)</summary>
+    </key>
+    <key name="enable-magic-lamp" type="b">
+      <default>true</default>
+      <summary>Enable native Rust Magic Lamp minimize/unminimize animation</summary>
+    </key>
+    <key name="magic-lamp-duration" type="i">
+      <default>360</default>
+      <summary>Magic Lamp animation duration in milliseconds</summary>
+    </key>
+    <key name="window-corner-radius" type="i">
+      <default>20</default>
+      <summary>Floating window corner radius in logical pixels</summary>
+    </key>
+    <key name="window-controls-side" type="s">
+      <default>'left'</default>
+      <summary>Window traffic-light button placement inside XDE: left | right</summary>
+    </key>
+    <key name="enable-live-wallpaper" type="b">
+      <default>false</default>
+      <summary>Enable optional video live wallpaper (zero overhead when disabled)</summary>
+    </key>
+    <key name="enable-shake-cursor" type="b">
+      <default>false</default>
+      <summary>Enable optional macOS shake-to-find cursor enlargement (zero overhead when disabled)</summary>
+    </key>
+    <key name="reduce-motion" type="b"><default>false</default><summary>Reduce XDE animations</summary></key>
+    <key name="reduce-transparency" type="b"><default>false</default><summary>Use solid neutral surfaces</summary></key>
+    <key name="appearance-mode" type="s">
+      <choices><choice value="system"/><choice value="dark"/><choice value="light"/></choices>
+      <default>'system'</default><summary>Appearance for newly launched managed GTK apps</summary>
+    </key>
+    <key name="visual-profile" type="s">
+      <choices><choice value="standard"/><choice value="compact"/></choices>
+      <default>'standard'</default><summary>Shell spacing profile</summary>
+    </key>
+  </schema>
+</schemalist>

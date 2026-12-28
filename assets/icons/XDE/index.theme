@@ -1,0 +1,26 @@
+[Icon Theme]
+Name=XDE
+Comment=XDE native icons and pointers
+Inherits=hicolor
+Directories=scalable/places,scalable/apps,scalable/actions
+
+[scalable/places]
+Size=64
+Type=Scalable
+MinSize=16
+MaxSize=512
+Context=Places
+
+[scalable/apps]
+Size=64
+Type=Scalable
+MinSize=16
+MaxSize=512
+Context=Applications
+
+[scalable/actions]
+Size=16
+Type=Scalable
+MinSize=12
+MaxSize=96
+Context=Actions

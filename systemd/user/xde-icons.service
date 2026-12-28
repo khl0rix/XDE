@@ -1,0 +1,8 @@
+[Unit]
+Description=Rebuild XDE adaptive application icons
+PartOf=gnome-session@xde.target
+
+[Service]
+Type=oneshot
+Environment=DCONF_PROFILE=xde
+ExecStart=/usr/local/libexec/xde-refresh-icons

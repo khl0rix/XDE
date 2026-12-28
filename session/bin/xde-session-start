@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# XDE Session Entrypoint — configures isolated XDE dconf profile (with one-time read-only
+# seeding of user wallpaper/theme/favorites/IME/fonts/shortcuts from Ubuntu user dconf),
+# XDG resource overlay, and native engine paths strictly for XDE without touching Ubuntu GNOME.
+set -euo pipefail
+
+export DCONF_PROFILE="xde"
+export XDE_SESSION="1"
+mkdir -p "${XDG_CACHE_HOME:-$HOME/.cache}/xde/app-icons"
+export XDG_DATA_DIRS="/usr/local/share/xde:${XDG_DATA_DIRS:-/usr/share/ubuntu:/usr/share/gnome:/usr/local/share:/usr/share:/var/lib/snapd/desktop}"
+export GI_TYPELIB_PATH="/usr/local/lib/xde/girepository-1.0:/usr/lib/x86_64-linux-gnu/girepository-1.0"
+export LD_LIBRARY_PATH="/usr/local/lib/xde${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
+# One-time read-only seed of user preferences from Ubuntu ~/.config/dconf/user -> isolated user-db:xde.
+# Never modifies ~/.config/dconf/user; strips Ubuntu extension keys and button-layout so XDE owns them.
+SEED_MARK="${XDG_CONFIG_HOME:-$HOME/.config}/xde-dconf-seeded-v2"
+UBUNTU_DB="${XDG_CONFIG_HOME:-$HOME/.config}/dconf/user"
+if [ ! -f "$SEED_MARK" ] && [ -f "$UBUNTU_DB" ] && command -v dconf >/dev/null 2>&1; then
+  XDE_OWN_BACKUP=""
+  if [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/dconf/xde" ]; then
+    XDE_OWN_BACKUP="$(DCONF_PROFILE=xde dconf dump /org/xde/ 2>/dev/null || true)"
+  fi
+  if env -u DCONF_PROFILE dconf dump / 2>/dev/null | awk '
+    /^\[/ {
+      skip = ($0 ~ /^\[org\/gnome\/shell\/extensions(\/|\])/)
+      in_shell = ($0 == "[org/gnome/shell]")
+      in_wm = ($0 == "[org/gnome/desktop/wm/preferences]")
+      if (!skip) print
+      next
+    }
+    skip { next }
+    in_shell && ($0 ~ /^(enabled-extensions|disabled-extensions|disable-user-extensions)=/) { next }
+    in_wm && ($0 ~ /^button-layout=/) { next }
+    { print }
+  ' | DCONF_PROFILE=xde dconf load / 2>/dev/null; then
+    if [ -n "$XDE_OWN_BACKUP" ]; then
+      printf '%s\n' "$XDE_OWN_BACKUP" | DCONF_PROFILE=xde dconf load /org/xde/ 2>/dev/null || true
+    fi
+    mkdir -p "$(dirname "$SEED_MARK")"
+    date -Is > "$SEED_MARK" 2>/dev/null || true
+  fi
+fi
+
+if command -v dbus-update-activation-environment >/dev/null 2>&1; then
+  dbus-update-activation-environment --systemd \
+    DCONF_PROFILE XDE_SESSION XDG_DATA_DIRS GI_TYPELIB_PATH LD_LIBRARY_PATH || true
+fi
+
+exec /usr/bin/gnome-session --session=xde

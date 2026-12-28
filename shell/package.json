@@ -1,0 +1,15 @@
+{
+  "name": "xde-core-shell",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "esbuild src/extension.ts --bundle --format=esm --target=es2024 --platform=neutral --outfile=dist/extension.js --external:gi://* --external:resource://* --keep-names",
+    "check": "npm run typecheck && npm run build"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "typescript": "^5.8.0"
+  }
+}

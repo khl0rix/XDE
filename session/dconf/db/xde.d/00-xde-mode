@@ -1,0 +1,14 @@
+[org/gnome/shell]
+disable-user-extensions=true
+
+[org/gnome/desktop/wm/preferences]
+button-layout='close,minimize,maximize:'
+
+[org/gnome/desktop/interface]
+enable-hot-corners=false
+color-scheme='prefer-dark'
+font-name='Inter 10'
+document-font-name='Inter 11'
+monospace-font-name='Monospace 10'
+clock-show-weekday=true
+show-battery-percentage=true

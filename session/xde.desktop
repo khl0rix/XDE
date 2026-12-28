@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=XDE (macOS Liquid Glass)
+Comment=Baked Rust + WGSL + Strict TypeScript high-fluidity desktop environment
+Exec=/usr/local/libexec/xde-session-start
+TryExec=/usr/bin/gnome-session
+Type=Application
+DesktopNames=XDE;GNOME
+X-GDM-SessionRegisters=true
+X-GDM-CanRunHeadless=true

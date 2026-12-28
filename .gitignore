@@ -1,0 +1,22 @@
+/target/
+/build/
+/node_modules/
+/shell/dist/
+/shell/node_modules/
+*.compiled
+*.gresource
+__pycache__/
+*.pyc
+.DS_Store
+/release/
+
+# Local credentials, editor state and package output
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.deb
+*.log
+/.idea/
+/.vscode/

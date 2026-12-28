@@ -1,0 +1,4 @@
+#!/bin/bash
+set -eu
+style=$(gsettings get org.xde.desktop icon-style | tr -d "'")
+exec /usr/local/bin/xde-icons --sources /usr/local/share/xde/icons --style "$style" --prune-orphans

@@ -1,0 +1,38 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/xde-shaders",
+    "crates/xde-core-native",
+    "crates/xde-icons",
+    "crates/xde-ctl",
+]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+authors = ["XDE Project"]
+
+[workspace.dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+hex = "0.4"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+libc = "0.2"
+naga = { version = "30", features = ["wgsl-in", "glsl-out", "spv-out"] }
+rayon = "1.12"
+resvg = "0.46"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tiny-skia = "0.11"
+usvg = "0.46"
+walkdir = "2.5"
+zbus = { version = "5", features = ["blocking-api"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

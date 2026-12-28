@@ -1,0 +1,15 @@
+[package]
+name = "xde-ctl"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+xde-core-native = { path = "../xde-core-native" }
+xde-shaders = { path = "../xde-shaders" }
+zbus.workspace = true

@@ -1,0 +1,23 @@
+window { font-family: "$font", "Noto Sans CJK SC", sans-serif; font-size: ${body}px; }
+window headerbar label.title, window headerbar .title { font-weight: 600; }
+window headerbar .subtitle, window .caption { font-size: ${small}px; }
+window headerbar button:not(.close):not(.maximize):not(.minimize) {
+    transition: background-color ${feedbackMs}ms ease-out;
+}
+window popover > contents, window menu { border-radius: ${menu}px; padding: 5px; }
+window popover modelbutton, window menu menuitem { min-height: 24px; padding: 1px 9px; border-radius: ${control}px; }
+window popover modelbutton:hover, window menu menuitem:hover { background-color: $accent; color: white; }
+window entry:not(.flat), window spinbutton { border-radius: ${control}px; }
+window entry selection, window textview text selection { background-color: $accent; color: white; }
+window scrollbar slider { min-width: 6px; min-height: 6px; border-radius: 8px; }
+window scrollbar.vertical slider { min-height: 36px; }
+window scrollbar.horizontal slider { min-width: 36px; }
+window .navigation-sidebar row, window placessidebar row {
+    min-height: ${row}px; border-radius: ${sidebar}px; padding: 0 6px;
+}
+window .navigation-sidebar row:selected, window placessidebar row:selected { background-color: $selection; }
+window headerbar button.flat:not(.close):not(.maximize):not(.minimize) { border-radius: 999px; }
+window headerbar button.flat:hover:not(.close):not(.maximize):not(.minimize) { background-color: alpha(currentColor, 0.09); }
+window headerbar:backdrop label.title { opacity: 0.68; }
+window entry:focus { box-shadow: 0 0 0 2px alpha($accent, 0.38); }
+window .navigation-sidebar row:selected:backdrop { background-color: alpha(currentColor, 0.12); }

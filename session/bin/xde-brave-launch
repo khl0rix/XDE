@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# XDE Managed Brave Launcher — enables Wayland system decorations & XDE isolated GTK/dconf
+# without altering user's Brave profile, bookmarks, web page zoom, or font clarity.
+set -euo pipefail
+
+BRAVE_BIN=""
+for cand in /usr/bin/brave-origin-stable /usr/bin/brave-browser-stable /usr/bin/brave-browser; do
+  if [ -x "$cand" ]; then
+    BRAVE_BIN="$cand"
+    break
+  fi
+done
+[ -n "$BRAVE_BIN" ] || exit 127
+
+exec /usr/local/libexec/xde-gtk-launch "$BRAVE_BIN" \
+  --ozone-platform-hint=auto \
+  --enable-wayland-ime \
+  --gtk-version=4 \
+  --enable-features=TouchpadOverscrollHistoryNavigation,WaylandWindowDecorations \
+  "$@"
