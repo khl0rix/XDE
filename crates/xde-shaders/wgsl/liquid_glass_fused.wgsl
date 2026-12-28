@@ -365,7 +365,7 @@ fn quartz_highlight(dist: f32, scale: f32, taper: f32, h_strength: f32) -> f32 {
 @fragment
 fn fs_main(@location(0) actor_uv: vec2<f32>) -> @location(0) vec4<f32> {
     // Keep pointer uniform fields live for C ABI while strictly enforcing zero hover brightening
-    let _abi_keep = (u.pointer_x + u.pointer_y + u.pointer_active + u.caustic_strength + u.carve_depth + u.refraction_style) * 0.0;
+    let _abi_keep = (u.pointer_x + u.pointer_y + u.pointer_active + u.refraction_style) * 0.0;
 
     let actor_size = vec2<f32>(max(u.width, 1.0), max(u.height, 1.0));
     let actor_px = actor_uv * actor_size;
@@ -404,7 +404,10 @@ fn fs_main(@location(0) actor_uv: vec2<f32>) -> @location(0) vec4<f32> {
     }
     let refraction_band = rim_radius;
     let lens_band = min(max(refraction_band, u.reach), shortest_side * 0.46);
-    let full_area_lens = (u.reach >= shortest_side * 0.36) && (u.strength > 0.001);
+    // The 54-point control buttons exceed the frosted material's reach.
+    // Choose the lens from the shape too, independently of monitor scale.
+    let compact_lens = shortest_side <= 64.0 * scale && r_clamped >= 0.46 * shortest_side;
+    let full_area_lens = (compact_lens || u.reach >= shortest_side * 0.36) && u.strength > 0.001;
     let eff_blur = clamp(u.blur_mix, 0.0, 1.0);
 
     let glow_width = max(1.5 * scale, refraction_band * select(0.65, 1.05, full_area_lens));
@@ -467,7 +470,10 @@ fn fs_main(@location(0) actor_uv: vec2<f32>) -> @location(0) vec4<f32> {
         let r = min(radial, 1.0);
         let r2 = r * r;
         let r4 = r2 * r2;
-        let slope = r * (-0.24 + 0.75 * r2 + 2.85 * r4 * r2);
+        // A hollow core bends rays outward. The opposing convex slope
+        // takes over progressively and folds the scene back at the lip.
+        let hollow = clamp(u.carve_depth, 0.0, 0.85) * (1.0 - r2);
+        let slope = r * (0.52 * r2 + 3.20 * r4 * r2 - 0.92 * hollow);
         let sin_i = slope * inverseSqrt(1.0 + slope * slope);
         let sin_t = sin_i / max(1.001, u.ior);
         let cos_t = sqrt(max(0.0001, 1.0 - sin_t * sin_t));
@@ -480,7 +486,7 @@ fn fs_main(@location(0) actor_uv: vec2<f32>) -> @location(0) vec4<f32> {
             vec2<f32>(u_cap + u_body * (1.0 - abs(u_cap)), v_cap),
             is_wide,
         );
-        disp_px = -lens_vec * optical_gain * (r_cap * 0.64) * u.strength;
+        disp_px = -lens_vec * optical_gain * (r_cap * 0.75) * u.strength;
         if (u.dock_lens > 0.5) {
             // Roll the end ray towards the actual continuous corner normal.
             // Blend only near the short ends, independent of the length of the Dock.
@@ -506,9 +512,17 @@ fn fs_main(@location(0) actor_uv: vec2<f32>) -> @location(0) vec4<f32> {
         grazing = s3;
     }
 
+    let round_button = full_area_lens && max(glass_size.x, glass_size.y) < 1.2 * shortest_side && u.dock_lens < 0.5;
+    if (round_button) {
+        // Return the ray gradually near the perimeter for a curved reflection.
+        let lip = 1.0 - smoothstep(0.0, 0.095 * shortest_side, dist_from_side);
+        disp_px = mix(disp_px, -dir * shortest_side * 0.085, lip);
+    }
     let dispersion = clamp(u.rgb_fringing, 0.0, 1.0) * DISPERSION_RATIO;
     let source_color = sample_glass_backdrop_mix(actor_uv, 0.0);
-    var aberration_px = disp_px * grazing * dispersion * 0.72;
+    // Limit colour separation to a small fraction of the button radius.
+    let fringe = select(dispersion * 0.72, max(dispersion, 0.085), round_button);
+    var aberration_px = disp_px * grazing * fringe;
 
     if (full_area_lens && glass_size.x > 2.2 * glass_size.y) {
         let ray_len = length(disp_px) + length(aberration_px);
@@ -521,15 +535,8 @@ fn fs_main(@location(0) actor_uv: vec2<f32>) -> @location(0) vec4<f32> {
     }
 
     // Recover detail on grazing rays continuously, including on shared backdrop buttons.
-    let round_button = full_area_lens && glass_size.x < 1.2 * glass_size.y && u.dock_lens < 0.5;
     let rim_focus = smoothstep(0.0, 1.0, grazing) * select(0.28, 0.78, full_area_lens);
-    // Keep some sharp background through the concavity. The curved wall
-    // focuses it again at the rim, before the final Fresnel reflection.
-    let focus = select(rim_focus, 0.23 + 0.73 * smoothstep(0.015, 0.82, grazing), round_button);
-    if (round_button) {
-        let lip = exp(-dist_from_side / max(1.0, 0.08 * shortest_side));
-        disp_px = mix(disp_px, -dir * shortest_side * 0.105, lip * lip);
-    }
+    let focus = select(rim_focus, 0.32 + 0.62 * smoothstep(0.015, 0.82, grazing), round_button);
     let bg_color = sample_dispersed_5tap(actor_uv, disp_px, aberration_px, dispersion, eff_blur * (1.0 - focus));
     let local_luma = luma709(bg_color.rgb);
     var out_rgb = apply_fused_luminosity(bg_color.rgb, actor_px, local_luma);
@@ -577,6 +584,14 @@ fn fs_main(@location(0) actor_uv: vec2<f32>) -> @location(0) vec4<f32> {
     out_rgb = vec3<f32>(1.0) - (vec3<f32>(1.0) - out_rgb) * (1.0 - hl);
     out_rgb *= 1.0 - smoothstep(0.25, 1.0, local_uv.y) * u.shadow * 0.18;
 
+    // Light concentrates along the rolled wall, strongest below a bright
+    // backdrop. Use the already refracted sample, with no extra texture reads.
+    if (full_area_lens && u.caustic_strength > 0.0) {
+        let band = (dist_from_side - 0.052 * shortest_side) / max(scale, 0.034 * shortest_side);
+        let light = exp(-band * band) * smoothstep(-0.3, 1.0, bevel_dir.y);
+        let gain = u.caustic_strength * light * (0.18 + 0.82 * local_luma);
+        out_rgb += (vec3<f32>(1.0) - out_rgb) * gain;
+    }
     if (u.specular_strength > 0.001) {
         let side = mix(SPECULAR_FAR_SIDE, 1.0, smoothstep(-0.65, 0.65, -glare_dot));
         let core = quartz_ring(rim_dist, sqrt(scale), glare_taper) * sqrt(max(glare_taper, 0.0));

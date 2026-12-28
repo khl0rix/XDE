@@ -99,7 +99,7 @@ impl GlassMaterialConfig {
                 rgb_fringing: 0.058,
                 backdrop_zoom: 1.04,
                 ior: 1.50,
-                caustic_strength: 0.0,
+                caustic_strength: 0.16,
 
                 gloss: 0.62,
                 specular_strength: 0.54,
@@ -137,7 +137,7 @@ impl GlassMaterialConfig {
                 rgb_fringing: 0.022,
                 backdrop_zoom: 1.015,
                 ior: 1.50,
-                caustic_strength: 0.0,
+                caustic_strength: 0.10,
 
                 gloss: 0.78,
                 specular_strength: 0.80,
@@ -176,7 +176,7 @@ impl GlassMaterialConfig {
                 rgb_fringing: 0.012,
                 backdrop_zoom: 1.0,
                 ior: 1.49,
-                caustic_strength: 0.0,
+                caustic_strength: 0.14,
 
                 gloss: 0.78,
                 specular_strength: 0.78,

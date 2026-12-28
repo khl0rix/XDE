@@ -17,7 +17,7 @@ use image::{Rgba, RgbaImage};
 use rayon::prelude::*;
 use sha2::{Digest, Sha256};
 
-const ALGO_VERSION: &str = "v11-xde-adaptive-plate";
+const ALGO_VERSION: &str = "v12-xde-adaptive-plate";
 const CANVAS: u32 = 256;
 const MARGIN: u32 = 7;
 const BOX_SIZE: u32 = CANVAS - 2 * MARGIN; // 242
@@ -1062,7 +1062,7 @@ fn main() -> Result<()> {
                             return JobOutcome::Kept(entry.id.clone(), out_name);
                         }
                         if let Some(src) = load_rgba_image(&orig, 512) {
-                            let (rendered, _) = render_squircle_icon(&src, style);
+                            let (rendered, _) = plate::render_app(&src, style, &entry.id);
                             if save_atomic(&rendered, &out_path).is_ok() {
                                 return JobOutcome::Updated(entry.id.clone(), out_name);
                             }
@@ -1093,7 +1093,7 @@ fn main() -> Result<()> {
             let Some(src) = load_rgba_image(&icon_path, 512) else {
                 return JobOutcome::Skipped;
             };
-            let (rendered, _mode) = render_squircle_icon(&src, style);
+            let (rendered, _mode) = plate::render_app(&src, style, &entry.id);
             if save_atomic(&rendered, &out_path).is_ok() {
                 JobOutcome::Updated(entry.id.clone(), out_name)
             } else {
@@ -1219,6 +1219,19 @@ mod tests {
             "full-bleed"
         );
     }
+    #[test]
+    fn launcher_is_full_bleed_and_settings_uses_neutral_gray() {
+        let raw = render_svg(include_bytes!("../../../icons/launchpad.svg"), 512).unwrap();
+        assert!(raw.pixels().all(|p| p[3] == 255));
+        let (launcher, mode) = render_squircle_icon(&raw, IconStyle::Default);
+        assert_eq!(mode, "full-bleed");
+        assert!(launcher.get_pixel(128, 24)[0] > 200);
+        let gear = RgbaImage::from_pixel(90, 48, Rgba([255; 4]));
+        let (icon, _) = plate::render_app(&gear, IconStyle::Default, "org.gnome.Settings.desktop");
+        let gray = icon.get_pixel(128, 40);
+        assert!((110..180).contains(&gray[0]) && gray[0].abs_diff(gray[2]) < 5);
+    }
+
     #[test]
     fn white_mark_survives_dark_finish() {
         let mark = RgbaImage::from_pixel(90, 48, Rgba([255, 255, 255, 255]));

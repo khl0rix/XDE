@@ -36,6 +36,10 @@ fn palette(img: &RgbaImage) -> ([f32; 3], bool) {
 }
 
 pub(super) fn render(src: &RgbaImage, style: IconStyle) -> (RgbaImage, &'static str) {
+    render_app(src, style, "")
+}
+
+pub(super) fn render_app(src: &RgbaImage, style: IconStyle, id: &str) -> (RgbaImage, &'static str) {
     if !src.pixels().any(|p| p[3] >= 56) {
         return (fallback(style), "fallback");
     }
@@ -43,11 +47,15 @@ pub(super) fn render(src: &RgbaImage, style: IconStyle) -> (RgbaImage, &'static 
     let full = detect_full_bleed(&solid) && opaque_coverage(&solid, 160) > 0.86;
     let glyph = if full { solid } else { trim_by_alpha(src, 56) };
     let (tint, dark) = palette(&glyph);
+    let settings = matches!(id, "org.gnome.Settings.desktop" | "gnome-control-center.desktop");
     let mut canvas = RgbaImage::from_fn(CANVAS, CANVAS, |_, y| {
         let t = y as f32 / CANVAS as f32;
         let mut px = [255; 4];
         for i in 0..3 {
-            let v = if dark {
+            let v = if settings {
+                // A neutral graphite plate keeps the silver gear legible.
+                154. - t * 48.
+            } else if dark {
                 31. - t * 13. + tint[i] * 0.085
             } else {
                 229. - t * 14. + tint[i] * 0.103
