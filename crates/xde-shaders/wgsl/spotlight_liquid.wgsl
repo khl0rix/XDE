@@ -179,13 +179,13 @@ fn fs_main(@location(0) actor_uv: vec2<f32>) -> @location(0) vec4<f32> {
     let ring = clamp(rim_d / ring_aa + 0.5, 0.0, 1.0)
         * clamp((ring_w - rim_d) / ring_aa + 0.5, 0.0, 1.0)
         * (1.0 - clamp(rim_d / max(ring_w, 0.01), 0.0, 1.0) * 0.86);
-    let spec = ring * mix(0.08, 1.0, vert_taper) * top_bias * u.specular_strength;
+    let spec = ring * mix(0.36, 1.0, vert_taper) * top_bias * u.specular_strength;
     rgb = vec3<f32>(1.0) - (vec3<f32>(1.0) - clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0))) * (1.0 - clamp(spec, 0.0, 0.90));
 
     if (u.edge_shadow > 0.001) {
         let od = 1.0 - smoothstep(0.55 * scale, 1.15 * scale, dist_in);
         let dark_boost = mix(1.0, 1.45, smoothstep(0.45, 0.90, lum));
-        let dark_dir_w = mix(0.22, 1.0, vert_taper);
+        let dark_dir_w = mix(0.68, 1.0, vert_taper);
         rgb *= 1.0 - clamp(u.edge_shadow * dark_boost * dark_dir_w, 0.0, 0.85) * od;
     }
 

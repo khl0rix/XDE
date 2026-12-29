@@ -10,7 +10,7 @@
 export const PANEL_ROLE_RANK: Readonly<Record<string, number>> = {
     activities: 0,
     quickSettings: 5, // hidden by XDE, kept leftmost so it never displaces icons
-    keyboard: 30, // input menu (拼/A)
+    keyboard: 30, // input menu (Pinyin/A)
     'xde-bluetooth': 40,
     bluetooth: 40,
     'xde-wifi-popover': 50,

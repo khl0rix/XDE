@@ -57,3 +57,200 @@ stage { font-family: $font; font-size: ${body}px; }
     box-shadow: inset 0 0 0 1px rgba(255,255,255,0.25);
 }
 .message.xde-notice .event-time { color: rgba(255,255,255,0.78); font-size: ${small}px; }
+
+/* Unified macOS 27 surface corner radius (${menu}px) across floating glass cards/menus/dialogs */
+.xde-glass-menu,
+.xde-toolbar-popover,
+.xde-dock-window-picker,
+.xde-spotlight-results,
+.xde-nc-card,
+.xde-nc-empty-card,
+.xde-native-banner,
+.xde-native-banner.xde-glass-surface,
+.notification-banner,
+.notification-banner.xde-glass-surface .message,
+.xde-native-banner.xde-glass-surface .message,
+.xde-nc-card.xde-glass-surface,
+.xde-nc-empty-card.xde-glass-surface,
+.xde-bt-card,
+.modal-dialog,
+.prompt-dialog,
+.run-dialog,
+.switcher-list,
+.workspace-switcher,
+.screenshot-ui-panel,
+.resize-popup,
+.app-folder-dialog,
+.macos-apps-card,
+.xde-cc-media-card,
+.xde-cc-slider-card,
+.xde-cc-edit-drawer,
+.xde-widget-card,
+.xde-calendar-week,
+.xde-dock-tooltip {
+    border-radius: ${menu}px !important;
+}
+
+/* Unified subtle dual glass rim (thin white inner + thin dark outer) for non-shader CSS cards */
+.xde-nc-group {
+    border: 1px solid rgba(0, 0, 0, 0.34);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+/* Dock interactive divider handle (vertical drag resizes Dock) */
+.xde-dock-separator-handle {
+    padding: 0;
+    margin: 0;
+    background-color: transparent;
+}
+.xde-dock-separator-handle:hover .xde-dock-separator {
+    background-color: rgba(255, 255, 255, 0.68);
+}
+
+/* Control Center scrollable Edit & Dock settings drawer */
+.xde-cc-edit-drawer {
+    padding: 10px 10px;
+}
+.xde-cc-edit-scroll {
+    max-height: 440px;
+}
+.xde-cc-edit-inner {
+    spacing: 7px;
+    padding: 2px 4px;
+}
+.xde-cc-section-header {
+    font-size: 11px;
+    font-weight: 700;
+    color: rgba(255, 255, 255, 0.62);
+    letter-spacing: 0.04em;
+    padding: 6px 2px 1px;
+}
+
+/* Redesigned macOS Notification Center content (preserves slide-out animation) */
+.xde-nc-root {
+    spacing: 9px;
+}
+.xde-nc-header {
+    padding: 4px 6px 2px;
+}
+.xde-nc-weekday {
+    font-size: 11px;
+    font-weight: 700;
+    color: rgba(255, 255, 255, 0.68);
+    letter-spacing: 0.06em;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+.xde-nc-title {
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: #ffffff;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.50);
+}
+.xde-nc-section-label {
+    font-size: 12px;
+    font-weight: 700;
+    color: rgba(255, 255, 255, 0.72);
+    padding: 6px 6px 0;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+.xde-nc-clear-pill {
+    padding: 4px 12px;
+    font-size: 11.5px;
+    font-weight: 600;
+}
+.xde-nc-empty-card {
+    padding: 16px 16px;
+}
+.xde-nc-empty-inner {
+    spacing: 3px;
+}
+.xde-nc-empty-icon {
+    color: rgba(255, 255, 255, 0.55);
+    margin-bottom: 2px;
+}
+.xde-nc-empty-label {
+    font-size: 13px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.88);
+}
+.xde-nc-empty-sub {
+    font-size: 11.5px;
+    font-weight: 400;
+    color: rgba(255, 255, 255, 0.58);
+}
+.xde-widget-bat-top {
+    spacing: 9px;
+}
+.xde-widget-bat-meta {
+    spacing: 1px;
+}
+.xde-widget-bat-pct {
+    font-size: 26px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    color: #ffffff;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+.xde-widget-card {
+    padding: 12px 13px;
+}
+.message.xde-notice {
+    padding: 10px 12px;
+}
+.message.xde-notice .xde-notice-row {
+    spacing: 10px;
+    padding: 0;
+}
+.message.xde-notice .xde-notice-icon-wrap {
+    width: 36px;
+    height: 36px;
+    border-radius: 9px;
+    background-color: transparent;
+}
+.message.xde-notice .xde-notice-content {
+    spacing: 2px;
+}
+.message.xde-notice .xde-notice-header {
+    padding: 0;
+    spacing: 8px;
+}
+.message.xde-notice .message-title {
+    font-size: 13px;
+    font-weight: 700;
+    color: #ffffff;
+}
+.message.xde-notice .message-body {
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.86);
+}
+.message.xde-notice .message-close-button {
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.14);
+    color: rgba(255, 255, 255, 0.82);
+}
+.message.xde-notice .message-close-button:hover {
+    background-color: rgba(255, 255, 255, 0.26);
+}
+.message.xde-notice .message-box {
+    padding: 0;
+    spacing: 2px;
+}
+.message.xde-notice .message-action-bin {
+    spacing: 6px;
+    padding-top: 6px;
+}
+.message.xde-notice .message-action-bin > StButton {
+    border-radius: 999px;
+    padding: 3px 12px;
+    font-size: 11.5px;
+    font-weight: 600;
+    background-color: rgba(255, 255, 255, 0.16);
+    color: #ffffff;
+}
+.message.xde-notice .message-action-bin > StButton:hover {
+    background-color: $accent;
+}

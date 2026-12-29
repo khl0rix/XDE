@@ -595,8 +595,9 @@ fn fs_main(@location(0) actor_uv: vec2<f32>) -> @location(0) vec4<f32> {
     if (u.specular_strength > 0.001) {
         let side = mix(SPECULAR_FAR_SIDE, 1.0, smoothstep(-0.65, 0.65, -glare_dot));
         let core = quartz_ring(rim_dist, sqrt(scale), glare_taper) * sqrt(max(glare_taper, 0.0));
-        // Whisper-delicate side continuity only (~0.07) so TOP & BOTTOM edges unmistakably shine!
-        let side_whisper = quartz_ring(rim_dist, sqrt(scale), 0.48) * 0.07;
+        // Continuous unified thin white specular inner rim across ALL 4 edges
+        // (stronger on top/bottom via glare_taper, still crisp down both sides).
+        let side_whisper = quartz_ring(rim_dist, sqrt(scale), 0.72) * 0.34;
         let wet_w = max(1.1 * scale, refraction_band * 0.10);
         let wet_mask = smoothstep(-0.35, 0.35, rim_dist);
         let wet_sheen = wet_mask * exp(-max(rim_dist, 0.0) / wet_w) * 0.13 * glare_taper * glare_taper;
@@ -627,13 +628,13 @@ fn fs_main(@location(0) actor_uv: vec2<f32>) -> @location(0) vec4<f32> {
         // the polished lip. Use distance to the curved contour, not UV bands.
         let wall = dist_from_side / (2.25 * scale);
         let trough = wall * wall * exp(2.0 - 2.0 * wall);
-        let absorption = mix(0.09, 0.53, side) * line + 0.155 * side * trough;
+        let absorption = mix(0.28, 0.46, side) * line + 0.14 * side * trough;
         out_rgb *= 1.0 - absorption;
         let bounce = side * (1.0 - line) * shoulder * shoulder * 0.071;
         out_rgb += (vec3<f32>(1.0) - out_rgb) * bounce;
     } else if (u.edge_shadow > 0.001) {
         let outer_dark = 1.0 - smoothstep(0.55 * scale, 1.15 * scale, dist_from_side);
-        let dark_dir_w = mix(0.22, 1.0, glare_taper);
+        let dark_dir_w = mix(0.68, 1.0, glare_taper);
         let dark_boost = mix(1.0, 1.45, smoothstep(0.45, 0.90, local_luma));
         out_rgb *= 1.0 - clamp(0.52 * u.edge_shadow * dark_boost * dark_dir_w, 0.0, 0.85) * outer_dark;
     }

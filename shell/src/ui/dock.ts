@@ -1,7 +1,5 @@
 import { animationsEnabled, getAnimationSoftness } from '../core/animationPolicy.js';
-import {
-    dockBounceLift, dockMagParams, springParamsFor, springSettleMs, springStep,
-} from '../core/springTable.js';
+import { dockMagParams, springStep } from '../core/springTable.js';
 import { settle } from '../compositor/timing.js';
 import { PointerDrag } from './pointerDrag.js';
 import Clutter from 'gi://Clutter';
@@ -155,6 +153,12 @@ export class XdeDock {
     private _appButtons = new Map<string, any>();
     private _sepRunning: any = null;
     private _sepTrash: any = null;
+    private _resizingDock = false;
+    private _resizeStartY = 0;
+    private _resizeStartSize = 48;
+    private _resizeLiveSize: number | null = null;
+    private _resizeCaptureId = 0;
+    private _onOpenDockSettings: (() => void) | null = null;
     private _trashIcon: any = null;
     private _trashIsFull = false;
     private _trashItemCount = 0;
@@ -167,6 +171,7 @@ export class XdeDock {
     private _pendingAppears: any[] = [];
     private _reconcileTimerId = 0;
     private _activeBounces = new Map<any, BounceHandle>();
+    private _removingActors = new Set<any>();
     private _removeTimers = new Set<number>();
     private _trackedWinSignals = new Map<any, number[]>();
     private _lastScrollTime = 0;
@@ -272,12 +277,14 @@ export class XdeDock {
         openAppsPopup: () => void,
         getMinimizedSnapshot: MinimizedSnapshotProvider = () => null,
         extensionPath = '',
+        onOpenDockSettings?: () => void,
     ) {
         this._config = config;
         this._glass = glass;
         this._openAppsPopup = openAppsPopup;
         this._getMinimizedSnapshot = getMinimizedSnapshot;
         this._extensionPath = extensionPath;
+        this._onOpenDockSettings = onOpenDockSettings ?? null;
 
         if (!this._config.current.enableDock)
             return;
@@ -306,8 +313,9 @@ export class XdeDock {
 
         const dockCfgSig = () => {
             const c = this._config.current;
-            return `${c.dockIconSize}|${c.dockMagnification}|${c.dockIntellihide}|${c.reduceMotion}` +
-                `|${c.dockMinimizeToSlot}|${c.dockDownloadsStack}`;
+            return `${c.dockIconSize}|${c.dockMagnification}|${c.dockMagnificationSize}|${c.dockIntellihide}` +
+                `|${c.reduceMotion}|${c.dockMinimizeToSlot}|${c.dockDownloadsStack}` +
+                `|${c.dockShowIndicators}|${c.dockShowTooltips}|${c.dockAnimateOpening}`;
         };
         const stackCfgSig = () => {
             const c = this._config.current;
@@ -397,7 +405,8 @@ export class XdeDock {
      * - Other sizes scale from the 48px baseline.
      */
     private _metrics() {
-        const raw = Math.max(28, Math.min(64, this._config.current.dockIconSize || 48));
+        const rawSource = this._resizeLiveSize ?? this._config.current.dockIconSize ?? 48;
+        const raw = Math.max(24, Math.min(96, Math.round(rawSource)));
         if (raw === 36 || raw === 37) {
             return {
                 s: 37,
@@ -440,6 +449,7 @@ export class XdeDock {
         return Boolean(
             this._config.current.dockMagnification &&
             animationsEnabled() &&
+            !this._resizingDock &&
             !this._drag.active &&
             !this._externalDrag &&
             !Main.overview.visible,
@@ -474,7 +484,7 @@ export class XdeDock {
     private _queueDockRedraw(allowStageFallback = false): void {
         if (isActorAlive(this._container) && this._container.mapped) {
             this._container.queue_redraw();
-            if (isActorAlive(this._tooltipBin) && this._tooltipBin.visible)
+            if (isActorAlive(this._tooltipBin) && this._tooltipBin.visible && this._tooltipBin.has_allocation?.())
                 this._tooltipBin.queue_redraw();
         } else if (allowStageFallback) {
             global.stage.queue_redraw();
@@ -571,7 +581,11 @@ export class XdeDock {
             restLeft = itemsX - (this._itemsBox.width - restWidth) / 2;
         }
 
-        const MAX_MAG = 1.7;
+        const m = this._metrics();
+        const peak = Math.max(m.s, Math.min(128, this._config.current.dockMagnificationSize || 82));
+        const MAX_MAG = this._config.current.dockMagnification
+            ? Math.max(1, Math.min(2.2, peak / m.s))
+            : 1;
         const radius = slotW * 2.5;
         let cursor = restLeft;
         for (let i = 0; i < children.length; i++) {
@@ -1723,17 +1737,9 @@ export class XdeDock {
         return entry;
     }
 
-    /**
-     * macOS launch bounce driven by the DockBounce spring (0.46/0.66,
-     * Softness-aware): dockBounceLift gives an 18px first hop landing
-     * back on the Dock, then hop heights decay by the spring's overshoot
-     * ratio — a ~6% settle-tap at default Softness, the classic ~42%
-     * second hop at maximum Softness, a single smooth hop when firm.
-     * Duration is the spring settle (capped so extreme Softness cannot
-     * keep the clone alive for seconds; lift is sub-pixel by then).
-     */
+    /** Reverted to previous crisp macOS double-hop launch bounce (18px -> 0 -> 9px -> 0, 520ms). */
     private _launchBounce(iconActor: any): void {
-        if (!animationsEnabled() || !isActorAlive(iconActor) || !iconActor.mapped)
+        if (!this._config.current.dockAnimateOpening || !animationsEnabled() || !isActorAlive(iconActor) || !iconActor.mapped)
             return;
         this._cleanupBounce(iconActor);
 
@@ -1752,9 +1758,7 @@ export class XdeDock {
         });
         trackActor(clone);
 
-        const bounceParams = springParamsFor('DockBounce', getAnimationSoftness());
-        const bounceDuration = Math.min(springSettleMs(bounceParams), 1400);
-        const timeline = new Clutter.Timeline({ actor: clone, duration: bounceDuration });
+        const timeline = new Clutter.Timeline({ actor: clone, duration: 520 });
         const handle: BounceHandle = {
             clone,
             timeline,
@@ -1777,10 +1781,15 @@ export class XdeDock {
             const [x, y] = iconActor.get_transformed_position();
             if (!Number.isFinite(x) || !Number.isFinite(y)) return;
             clone.translation_x = x - stageX;
-            // Softness re-read per frame: dragging the slider mid-bounce
-            // retunes the remaining hops like every other spring.
-            const lift = dockBounceLift(
-                springParamsFor('DockBounce', getAnimationSoftness()), elapsed, 18);
+            let lift: number;
+            if (elapsed < 150)
+                lift = 18 * (1 - Math.pow(1 - elapsed / 150, 2));
+            else if (elapsed < 295)
+                lift = 18 * (1 - Math.pow((elapsed - 150) / 145, 2));
+            else if (elapsed < 405)
+                lift = 9 * (1 - Math.pow(1 - (elapsed - 295) / 110, 2));
+            else
+                lift = 9 * (1 - Math.pow(Math.min(1, (elapsed - 405) / 115), 2));
             clone.translation_y = y - stageY - lift;
         });
         timeline.connect('stopped', finish);
@@ -1896,21 +1905,41 @@ export class XdeDock {
             return;
         }
         const btn = entry.btn;
+        const [stageX, stageY] = btn.get_transformed_position();
+        const [width, height] = btn.get_transformed_size();
+        const parent = btn.get_parent?.();
+        if (!Number.isFinite(stageX) || !Number.isFinite(stageY) || width <= 0 || height <= 0 || !parent) {
+            if (isActorAlive(btn)) btn.destroy();
+            return;
+        }
+
+        // Detach from _itemsBox BEFORE set_child_at_index runs in _reconcileItemsInner;
+        // leaving it inside _itemsBox shoved the closing icon to the rightmost slot (past Trash)!
+        btn.reactive = false;
+        btn.remove_all_transitions();
+        try {
+            parent.remove_child(btn);
+            btn.set_position(Math.round(stageX), Math.round(stageY));
+            btn.set_size(Math.round(width), Math.round(height));
+            Main.uiGroup.add_child(btn);
+        } catch {
+            if (isActorAlive(btn)) btn.destroy();
+            return;
+        }
+        this._removingActors.add(btn);
         btn.set_pivot_point(0.5, 1.0);
         btn.ease({
             scale_x: 0.12,
             scale_y: 0.12,
-            translation_y: 14,
+            translation_y: 12,
             opacity: 0,
-            duration: 185,
+            duration: 150,
             mode: Clutter.AnimationMode.EASE_IN_CUBIC,
         });
-        const tid = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 185, () => {
+        const tid = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 160, () => {
             this._removeTimers.delete(tid);
-            const before = this._captureBeforeX();
+            this._removingActors.delete(btn);
             if (isActorAlive(btn)) btn.destroy();
-            this._positionDock();
-            this._scheduleFlipAndAppear(before, []);
             return GLib.SOURCE_REMOVE;
         });
         this._removeTimers.add(tid);
@@ -2074,15 +2103,8 @@ export class XdeDock {
             orderedActors.push(ensureAppEntry(app, true).btn);
 
         if (extra.length > 0) {
-            if (!isActorAlive(this._sepRunning)) {
-                this._sepRunning = new St.Widget({
-                    style_class: 'xde-dock-separator',
-                    height: m.sepH,
-                    y_align: Clutter.ActorAlign.CENTER,
-                });
-                trackActor(this._sepRunning);
-                this._itemsBox.add_child(this._sepRunning);
-            }
+            if (!isActorAlive(this._sepRunning))
+                this._sepRunning = this._createDockSeparator(m.sepH, m.pillH);
             this._sepRunning.visible = true;
             orderedActors.push(this._sepRunning);
             for (const app of extra)
@@ -2092,15 +2114,8 @@ export class XdeDock {
         }
 
         // Right section divider -> Freestanding macOS 27 Frosted Trash (no squircle mask)
-        if (!isActorAlive(this._sepTrash)) {
-            this._sepTrash = new St.Widget({
-                style_class: 'xde-dock-separator',
-                height: m.sepH,
-                y_align: Clutter.ActorAlign.CENTER,
-            });
-            trackActor(this._sepTrash);
-            this._itemsBox.add_child(this._sepTrash);
-        }
+        if (!isActorAlive(this._sepTrash))
+            this._sepTrash = this._createDockSeparator(m.sepH, m.pillH);
         orderedActors.push(this._sepTrash);
 
         for (const win of minimizedWins) {
@@ -2177,13 +2192,103 @@ export class XdeDock {
             this._scheduleFlipAndAppear(beforeX, newBtns);
     }
 
+    private _createDockSeparator(sepH: number, pillH: number): any {
+        const handle = new St.Bin({
+            style_class: 'xde-dock-separator-handle',
+            width: 15,
+            height: pillH,
+            reactive: true,
+            track_hover: true,
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+            child: new St.Widget({
+                style_class: 'xde-dock-separator',
+                height: sepH,
+                y_align: Clutter.ActorAlign.CENTER,
+            }),
+        });
+        try {
+            handle.set_cursor_type?.(Clutter.CursorType.NS_RESIZE);
+        } catch { /* ignore */ }
+        handle.connect('button-press-event', (_a: any, ev: any) => {
+            const btn = ev.get_button();
+            if (btn === Clutter.BUTTON_SECONDARY) {
+                const [ex, ey] = ev.get_coords();
+                this._cancelHoverPreviewTimer();
+                this._hideTooltip();
+                this._closeWindowPicker(true);
+                this._closeStack(true);
+                this._openDockSettingsMenu(ex, ey);
+                return Clutter.EVENT_STOP;
+            }
+            if (btn === Clutter.BUTTON_PRIMARY) {
+                const [, ey] = ev.get_coords();
+                this._startDockResize(ey);
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+        trackActor(handle);
+        this._itemsBox.add_child(handle);
+        return handle;
+    }
+
+    private _startDockResize(startY: number): void {
+        this._stopDockResize(false);
+        this._resizingDock = true;
+        this._resizeStartY = startY;
+        this._resizeStartSize = Math.max(24, Math.min(96, this._config.current.dockIconSize || 48));
+        this._resizeLiveSize = this._resizeStartSize;
+        this._resetMagnification(true);
+        this._cancelHoverPreviewTimer();
+        this._hideTooltip();
+        this._closeWindowPicker(true);
+        this._closeStack(true);
+        this._ctxMenu?.close(true);
+        this._resizeCaptureId = global.stage.connect('captured-event', (_s: any, ev: any) => {
+            const t = ev.type();
+            if (t === Clutter.EventType.MOTION) {
+                const [, cy] = ev.get_coords();
+                const next = Math.max(24, Math.min(96, Math.round(this._resizeStartSize + (this._resizeStartY - cy) * 0.55)));
+                if (next !== this._resizeLiveSize) {
+                    this._resizeLiveSize = next;
+                    this._rebuildItems();
+                    this._pillEffect?.set_corner_radius?.(this._metrics().radius);
+                }
+                return Clutter.EVENT_STOP;
+            }
+            if (t === Clutter.EventType.BUTTON_RELEASE) {
+                this._stopDockResize(true);
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+    }
+
+    private _stopDockResize(commit: boolean): void {
+        if (this._resizeCaptureId) {
+            try { global.stage.disconnect(this._resizeCaptureId); } catch { /* ignore */ }
+            this._resizeCaptureId = 0;
+        }
+        const finalSize = this._resizeLiveSize;
+        this._resizingDock = false;
+        this._resizeLiveSize = null;
+        if (commit && finalSize !== null && finalSize !== this._config.current.dockIconSize) {
+            this._config.setDockIconSize(finalSize);
+        } else if (finalSize !== null) {
+            this._rebuildItems();
+        }
+    }
+
     private _setDotState(entry: DockEntry, running: boolean, animate: boolean): void {
         if (!isActorAlive(entry.dot)) return;
+        const showDot = running && this._config.current.dockShowIndicators;
+        entry.dot.visible = showDot;
         const changed = entry.wasRunning !== running;
         entry.wasRunning = running;
         if (running) {
             entry.dot.add_style_class_name('running');
-            if (changed && animate && animationsEnabled()) {
+            if (showDot && changed && animate && animationsEnabled()) {
                 entry.dot.set_pivot_point(0.5, 0.5);
                 entry.dot.set({ scale_x: 0.2, scale_y: 0.2, opacity: 0 });
                 entry.dot.ease({
@@ -3514,46 +3619,59 @@ export class XdeDock {
 
     private _openDockSettingsMenu(x: number, y: number): void {
         if (!this._ctxMenu) return;
-        const hidingOn = Boolean(this._config.current.dockIntellihide);
+        const c = this._config.current;
+        const hidingOn = Boolean(c.dockIntellihide);
         this._ctxMenu.openAt(x, y - 6, [
             {
                 type: 'item',
                 label: hidingOn ? 'Turn Hiding Off' : 'Turn Hiding On',
                 checked: hidingOn,
-                onActivate: () => {
-                    try { this._config.rawSettings?.set_boolean('dock-intellihide', !hidingOn); } catch { /* ignore */ }
-                },
+                onActivate: () => this._config.setDockIntellihide(!hidingOn),
             },
             {
                 type: 'item',
                 label: 'Magnification',
-                checked: Boolean(this._config.current.dockMagnification),
-                onActivate: () => {
-                    try {
-                        this._config.rawSettings?.set_boolean(
-                            'dock-magnification', !this._config.current.dockMagnification);
-                    } catch { /* ignore */ }
-                },
+                checked: Boolean(c.dockMagnification),
+                onActivate: () => this._config.setDockMagnification(!c.dockMagnification),
             },
             {
                 type: 'item',
-                label: 'Minimize Windows into Dock',
-                checked: Boolean(this._config.current.dockMinimizeToSlot),
-                onActivate: () => this._config.setDockMinimizeToSlot(
-                    !this._config.current.dockMinimizeToSlot),
+                label: 'Animate Opening Applications',
+                checked: Boolean(c.dockAnimateOpening),
+                onActivate: () => this._config.setDockAnimateOpening(!c.dockAnimateOpening),
+            },
+            {
+                type: 'item',
+                label: 'Show Indicators for Open Apps',
+                checked: Boolean(c.dockShowIndicators),
+                onActivate: () => this._config.setDockShowIndicators(!c.dockShowIndicators),
+            },
+            {
+                type: 'item',
+                label: 'Minimize Windows into App Icon',
+                checked: !c.dockMinimizeToSlot,
+                onActivate: () => this._config.setDockMinimizeToSlot(!c.dockMinimizeToSlot),
             },
             {
                 type: 'item',
                 label: 'Show Downloads Stack',
-                checked: Boolean(this._config.current.dockDownloadsStack),
-                onActivate: () => this._config.setDockDownloadsStack(
-                    !this._config.current.dockDownloadsStack),
+                checked: Boolean(c.dockDownloadsStack),
+                onActivate: () => this._config.setDockDownloadsStack(!c.dockDownloadsStack),
+            },
+            {
+                type: 'item',
+                label: 'Show Icon Labels',
+                checked: Boolean(c.dockShowTooltips),
+                onActivate: () => this._config.setDockShowTooltips(!c.dockShowTooltips),
             },
             { type: 'separator' },
             {
                 type: 'item',
-                label: 'Dock & Desktop Settings…',
-                onActivate: () => spawnManagedGtkApp('gnome-control-center'),
+                label: 'Dock Settings…',
+                onActivate: () => {
+                    if (this._onOpenDockSettings) this._onOpenDockSettings();
+                    else spawnManagedGtkApp('gnome-control-center');
+                },
             },
         ], 'above-anchor', () => { this._resumeMagnification(); this._scheduleIntellihideCheck(220); });
     }
@@ -3602,6 +3720,8 @@ export class XdeDock {
     }
 
     private _showTooltip(entry: DockEntry): void {
+        if (!this._config.current.dockShowTooltips || this._resizingDock)
+            return;
         const btn = entry.btn;
         if (!isActorAlive(this._tooltipBin) || !isActorAlive(this._tooltipLabel) || !isActorAlive(btn)) return;
         this._tooltipEntry = entry;
@@ -3612,14 +3732,14 @@ export class XdeDock {
         this._tooltipLabel.clutter_text.line_wrap = true;
         this._tooltipLabel.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
         this._tooltipLabel.text = entry.label;
-        this._tooltipBin.visible = true;
-        this._tooltipBin.opacity = 255;
         const [, natW] = this._tooltipBin.get_preferred_width(-1);
         const tw = Math.min((Main.layoutManager.primaryMonitor?.width ?? 1440) - 16,
             Math.max(36, Math.ceil(natW) + 2));
         const [, natH] = this._tooltipBin.get_preferred_height(tw);
         const th = Math.max(24, Math.ceil(natH));
         this._tooltipBin.set_size(tw, th);
+        this._tooltipBin.visible = true;
+        this._tooltipBin.opacity = 255;
         this._positionTooltip();
         try { Main.uiGroup.set_child_above_sibling(this._tooltipBin, null); } catch { /* ignore */ }
     }
@@ -3688,8 +3808,10 @@ export class XdeDock {
         this._container.set_position(x, y);
         this._container.set_size(dockW, m.pillH);
         if (this._popupFrames.length) this.syncPopupOverlap(this._popupFrames);
-        if (isActorAlive(this._pillBg))
+        if (isActorAlive(this._pillBg)) {
             this._pillBg.set_size(dockW, m.pillH);
+            this._pillEffect?.set_corner_radius?.(m.radius);
+        }
         if (magnifying)
             this._positionTooltip();
 
@@ -3951,6 +4073,7 @@ export class XdeDock {
         if (this._returning || this._returnFrame) this._finishReturn();
         this._destroyed = true;
         this._stopMagLoop();
+        this._stopDockResize(false);
         this._magPointerX = null;
         this._tooltipEntry = null;
         this._drag.cancel();
@@ -3986,6 +4109,10 @@ export class XdeDock {
             try { GLib.source_remove(tid); } catch { /* ignore */ }
         }
         this._removeTimers.clear();
+        for (const actor of this._removingActors) {
+            if (isActorAlive(actor)) actor.destroy();
+        }
+        this._removingActors.clear();
         for (const [win, ids] of this._trackedWinSignals.entries()) {
             for (const id of ids) {
                 try { win.disconnect(id); } catch { /* ignore */ }

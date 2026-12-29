@@ -71,13 +71,20 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
         let inner_a = textureSample(src_tex, src_samp, clamp(uv + step_uv, vec2<f32>(0.0), vec2<f32>(1.0))).a;
         let content_cov = smoothstep(0.28, 0.62, min(color.a, inner_a));
 
-        // Shade only existing surface coverage. Never add a second alpha contour.
+        // Unified dual optical perimeter rim inside the single alpha silhouette:
+        //   1) outer 1px dark hairline (fine black shadow rim)
+        //   2) inner 1px luminous white specular hairline (brighter toward top)
         let side = clamp((pos.y - b_min.y) / max(1.0, b_max.y - b_min.y), 0.0, 1.0);
-        let rim = 1.0 - smoothstep(0.15, 1.15, dist_in / px_w);
-        let light = mix(1.0, 0.30, side);
+        let outer_dark_band = 1.0 - smoothstep(0.35, 1.15, dist_in / px_w);
+        let inner_white_band = smoothstep(0.65, 1.25, dist_in / px_w)
+            * (1.0 - smoothstep(1.65, 2.35, dist_in / px_w));
+        let light = mix(1.0, 0.48, side);
         let ink = vec3<f32>(u.border_r, u.border_g, u.border_b);
-        let weight = clamp(u.border_width * u.border_a * rim * content_cov, 0.0, 1.0);
-        out_color = vec4<f32>(mix(color.rgb, ink * light * color.a, weight), color.a);
+        let dark_w = clamp(u.border_width * u.border_a * 0.95 * outer_dark_band * content_cov, 0.0, 0.48);
+        let white_w = clamp(u.border_width * u.border_a * light * inner_white_band * content_cov, 0.0, 0.48);
+        var rim_rgb = mix(color.rgb, vec3<f32>(0.0), dark_w);
+        rim_rgb = mix(rim_rgb, ink * color.a, white_w);
+        out_color = vec4<f32>(rim_rgb, color.a);
     }
 
     return out_color * outer_cov;

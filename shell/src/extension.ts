@@ -139,6 +139,7 @@ export default class XdeCoreExtension extends Extension {
             () => this._launcher?.toggle(),
             (win) => this._windowPolish?.getMinimizedSnapshot(win) ?? null,
             (this as any).path ?? '',
+            () => this._controlCenter?.openWithEdit(),
         );
         this._luma = new LumaMonitor(this._hub);
         this._topBar = new TopBarManager(this._hub, this._glass, this._power, {

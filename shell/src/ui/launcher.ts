@@ -1,5 +1,4 @@
-import { animationsEnabled, getAnimationSoftness } from '../core/animationPolicy.js';
-import { springInterruptDurationMs, springParamsFor } from '../core/springTable.js';
+import { animationsEnabled } from '../core/animationPolicy.js';
 import { cancelActorMotion, runPresetSpring } from '../compositor/motion.js';
 import { PointerDrag } from './pointerDrag.js';
 import type { XdeDock } from './dock.js';
@@ -346,7 +345,7 @@ export class XdeLauncher {
 
         this._glass.attach(this._card, {
             tier: MaterialTier.DeepAtmosphericGlass,
-            cornerRadius: 23,
+            cornerRadius: 14,
             interactivePointer: false,
         });
     }
@@ -688,8 +687,6 @@ export class XdeLauncher {
         // close spring: reopening mid-dissolve blooms from exactly where
         // the card currently is (scale/ty/overlay opacity/blur radius).
         const blurFx = this._card.get_effect?.('dissolve-blur');
-        const startScale = freshOpen || !animate ? (animate ? 0.92 : 1.0) : this._card.scale_x;
-        const startTy = freshOpen || !animate ? (animate ? 12 : 0) : this._card.translation_y;
         const startOverlayOpacity = freshOpen || !animate
             ? (animate ? 0 : 255) : this._overlay.opacity;
         const startBlur = freshOpen || !animate ? 0 : Math.max(0, blurFx?.radius ?? 0);
@@ -702,9 +699,9 @@ export class XdeLauncher {
         for (const actor of [this._card, this._shadow]) {
             actor.set_pivot_point(0.5, 0.5);
             actor.set({
-                scale_x: startScale,
-                scale_y: startScale,
-                translation_y: startTy,
+                scale_x: 1.0,
+                scale_y: 1.0,
+                translation_y: 0,
             });
         }
 
@@ -721,30 +718,16 @@ export class XdeLauncher {
             return;
         }
 
-        // AppsBloom spring drives card + shadow + overlay + blur from one
-        // timeline (on the card), so they can never drift apart. The
-        // spring overshoots scale past 1 by ~0.3% (3.8% of the 0.08
-        // travel) — the bloom settle the old two-stage ease faked.
-        const remaining = Math.max(
-            (255 - startOverlayOpacity) / 255,
-            Math.min(1, Math.abs(1 - startScale) / 0.08),
-        );
-        const duration = springInterruptDurationMs(
-            springParamsFor('AppsBloom', getAnimationSoftness()), remaining);
+        // Fast in-place opacity + subtle blur settle (no side/corner scaling).
+        const remaining = Math.max(0.2, (255 - startOverlayOpacity) / 255);
+        const duration = Math.max(60, Math.round(145 * remaining));
         const card = this._card;
         const shadow = this._shadow;
         const overlay = this._overlay;
-        runPresetSpring(card, 'AppsBloom', s => {
-            const scale = startScale + (1 - startScale) * s;
-            const ty = startTy * (1 - s);
-            for (const actor of [card, shadow]) {
-                if (!isActorAlive(actor)) continue;
-                actor.set_scale(scale, scale);
-                actor.translation_y = ty;
-            }
+        runPresetSpring(card, 'PopoverSnap', s => {
             if (isActorAlive(overlay))
                 overlay.opacity = Math.round(startOverlayOpacity +
-                    (255 - startOverlayOpacity) * Math.min(1, Math.max(0, s) * 1.7));
+                    (255 - startOverlayOpacity) * Math.min(1, Math.max(0, s) * 1.4));
             if (blurFx && startBlur > 0) {
                 try { blurFx.radius = startBlur * Math.max(0, 1 - s); } catch { /* ignore */ }
             }
@@ -775,10 +758,7 @@ export class XdeLauncher {
         this._overlay.reactive = false;
         this._grab.release();
 
-        // Capture the live bloom transform before cancelling it: closing
-        // mid-bloom dissolves from exactly where the card is.
-        const startScale = isActorAlive(this._card) ? this._card.scale_x : 1;
-        const startTy = isActorAlive(this._card) ? this._card.translation_y : 0;
+        // Fast in-place opacity + blur dissolve (no side/corner scaling).
         const startOverlayOpacity = this._overlay.opacity;
         const existingBlur = this._card.get_effect?.('dissolve-blur');
         const startBlur = Math.max(0, existingBlur?.radius ?? 0);
@@ -801,27 +781,15 @@ export class XdeLauncher {
             this._card.add_effect_with_name('dissolve-blur', blurFx);
         }
 
-        const remaining = Math.max(
-            startOverlayOpacity / 255,
-            Math.min(1, Math.abs(startScale - 0.94) / 0.06),
-        );
-        const duration = springInterruptDurationMs(
-            springParamsFor('PopoverDissolve', getAnimationSoftness()), remaining);
+        const remaining = Math.max(0.2, startOverlayOpacity / 255);
+        const duration = Math.max(55, Math.round(125 * remaining));
         const card = this._card;
-        const shadow = this._shadow;
         const overlay = this._overlay;
         runPresetSpring(card, 'PopoverDissolve', s => {
-            const scale = startScale + (0.94 - startScale) * s;
-            const ty = startTy + (6 - startTy) * s;
-            for (const actor of [card, shadow]) {
-                if (!isActorAlive(actor)) continue;
-                actor.set_scale(scale, scale);
-                actor.translation_y = ty;
-            }
             if (isActorAlive(overlay))
                 overlay.opacity = Math.round(
                     startOverlayOpacity * (1 - Math.min(1, Math.max(0, s) * 1.25)));
-            try { blurFx.radius = startBlur + (22 - startBlur) * Math.min(1, Math.max(0, s)); }
+            try { blurFx.radius = startBlur + (16 - startBlur) * Math.min(1, Math.max(0, s)); }
             catch { /* ignore */ }
         }, () => {
             if (!this._isOpen && isActorAlive(overlay)) {

@@ -19,7 +19,7 @@ sha256sum --check --quiet SHA256SUMS
 args=(--no-remove --no-install-recommends)
 repo=$(realpath -- repo)
 xde=("$repo"/xde-desktop_*.deb)
-[[ ${#xde[@]} == 1 && -f ${xde[0]} ]] || { echo '无法确定唯一的 XDE 安装包' >&2; exit 1; }
+[[ ${#xde[@]} == 1 && -f ${xde[0]} ]] || { echo 'Could not locate a unique XDE package archive' >&2; exit 1; }
 packages=()
 if [[ -n ${1:-} ]]; then
     apt_empty=$(mktemp -d)
@@ -36,7 +36,7 @@ packages+=("${xde[0]}")
 # Use APT only to validate the dependency graph offline. Its --no-download
 # installation path can pass a bare archive name to dpkg on Ubuntu 26.04.
 if [[ -n ${1:-} ]]; then
-    echo '正在检查本地安装包和依赖…'
+    echo 'Checking local package and dependencies...'
     if ! check=$(apt-get -s "${args[@]}" install "${packages[@]}"); then
         printf '%s\n' "$check" >&2
         exit 1
@@ -48,7 +48,7 @@ else
 fi
 if [[ ${1:-} == --check ]]; then exit 0; fi
 if grep -Eq '^NoNewPrivs:[[:space:]]+1$' /proc/self/status; then
-    echo "请从普通终端运行。可用 Alt+F2 启动 /usr/bin/ptyxis --standalone" >&2
+    echo "Run from a regular terminal. Press Alt+F2 and launch /usr/bin/ptyxis --standalone" >&2
     exit 1
 fi
 sudo bash manage.sh save
@@ -58,4 +58,4 @@ if ! sudo "${install_cmd[@]}" "${packages[@]}"; then
 fi
 sudo bash manage.sh record "${xde[0]}"
 systemctl --user daemon-reload || :
-echo '请注销后选择 XDE 登录。'
+echo 'Log out and select XDE on the login screen.'

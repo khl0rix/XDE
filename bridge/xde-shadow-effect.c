@@ -192,7 +192,7 @@ xde_shadow_effect_class_init (XdeShadowEffectClass *klass)
 static void
 xde_shadow_effect_init (XdeShadowEffect *self)
 {
-    self->radius = 20.0f;
+    self->radius = 14.0f;
     self->offset_x = 0.0f;
     self->offset_y = 8.0f;
     self->blur = 30.0f;

@@ -451,7 +451,7 @@ export class XdeSpotlight {
 
         this._glass.attach(this._resultsCard, {
             tier: MaterialTier.FrostedLiquidGlass,
-            cornerRadius: 23,
+            cornerRadius: 14,
             interactivePointer: true,
         });
     }
@@ -1001,13 +1001,14 @@ export class XdeSpotlight {
             this._grab = null;
         }
 
-        const fanDur = springSettleMs(
+        const rawFanDur = springSettleMs(
             springParamsFor('SpotlightFan', getAnimationSoftness())) + 70;
+        const fanDur = Math.max(180, Math.round(rawFanDur * 0.72));
         runSpringTimeline(
             this._barGroup,
             fanDur,
-            (elapsedMs) => this._applyLiquidFanFrame(elapsedMs),
-            () => this._applyLiquidFanFrame(fanDur),
+            (elapsedMs) => this._applyLiquidFanFrame(elapsedMs * (rawFanDur / fanDur)),
+            () => this._applyLiquidFanFrame(rawFanDur),
         );
         this._entry.grab_key_focus();
     }

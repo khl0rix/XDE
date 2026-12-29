@@ -10,6 +10,7 @@
       <summary>Enable built-in XDE Liquid Glass Dock</summary>
     </key>
     <key name="dock-icon-size" type="i">
+      <range min="24" max="96"/>
       <default>48</default>
       <summary>Dock icon size in logical pixels</summary>
     </key>
@@ -20,6 +21,23 @@
     <key name="dock-magnification" type="b">
       <default>true</default>
       <summary>Enable subtle parabolic macOS Dock icon magnification on hover</summary>
+    </key>
+    <key name="dock-magnification-size" type="i">
+      <range min="36" max="128"/>
+      <default>82</default>
+      <summary>Peak Dock icon size when hover magnification is enabled (logical pixels)</summary>
+    </key>
+    <key name="dock-animate-opening" type="b">
+      <default>true</default>
+      <summary>Bounce Dock icons when launching applications</summary>
+    </key>
+    <key name="dock-show-indicators" type="b">
+      <default>true</default>
+      <summary>Show indicator dots beneath open applications in the Dock</summary>
+    </key>
+    <key name="dock-show-tooltips" type="b">
+      <default>true</default>
+      <summary>Show floating app name labels when hovering Dock icons</summary>
     </key>
     <key name="glass-clarity-mode" type="s">
       <default>'balanced'</default>

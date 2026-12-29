@@ -41,13 +41,13 @@ interface OverlayGlassRule {
 }
 
 const SYSTEM_OVERLAY_GLASS_RULES: readonly OverlayGlassRule[] = [
-    { styleClass: 'switcher-list', tier: MaterialTier.FrostedLiquidGlass, cornerRadius: 22 },
-    { styleClass: 'workspace-switcher', tier: MaterialTier.CapsuleLiquidGlass, cornerRadius: 22 },
-    { styleClass: 'modal-dialog', tier: MaterialTier.FrostedLiquidGlass, cornerRadius: 22 },
-    { styleClass: 'prompt-dialog', tier: MaterialTier.FrostedLiquidGlass, cornerRadius: 22 },
-    { styleClass: 'run-dialog', tier: MaterialTier.FrostedLiquidGlass, cornerRadius: 22 },
-    { styleClass: 'notification-banner', tier: MaterialTier.FrostedLiquidGlass, cornerRadius: 23 },
-    { styleClass: 'screenshot-ui-panel', tier: MaterialTier.CapsuleLiquidGlass, cornerRadius: 22 },
+    { styleClass: 'switcher-list', tier: MaterialTier.FrostedLiquidGlass, cornerRadius: 14 },
+    { styleClass: 'workspace-switcher', tier: MaterialTier.CapsuleLiquidGlass, cornerRadius: 14 },
+    { styleClass: 'modal-dialog', tier: MaterialTier.FrostedLiquidGlass, cornerRadius: 14 },
+    { styleClass: 'prompt-dialog', tier: MaterialTier.FrostedLiquidGlass, cornerRadius: 14 },
+    { styleClass: 'run-dialog', tier: MaterialTier.FrostedLiquidGlass, cornerRadius: 14 },
+    { styleClass: 'notification-banner', tier: MaterialTier.FrostedLiquidGlass, cornerRadius: 14 },
+    { styleClass: 'screenshot-ui-panel', tier: MaterialTier.CapsuleLiquidGlass, cornerRadius: 14 },
     { styleClass: 'resize-popup', tier: MaterialTier.CapsuleLiquidGlass, cornerRadius: 14 },
 ];
 
@@ -137,7 +137,7 @@ export class SystemParity {
                 candBin.get_child?.()?.add_style_class_name?.('xde-glass-surface');
                 this._glass.attach(candBin, {
                     tier: MaterialTier.FrostedLiquidGlass,
-                    cornerRadius: 16,
+                    cornerRadius: 14,
                     interactivePointer: false,
                 });
             }
@@ -467,7 +467,7 @@ export class SystemParity {
                 banner.add_style_class_name('xde-native-banner');
                 this._glass.attach(banner, {
                     tier: MaterialTier.FrostedLiquidGlass,
-                    cornerRadius: 23, interactivePointer: false,
+                    cornerRadius: 14, interactivePointer: false,
                 });
                 this._overlayGlassActors.add(banner);
                 banner.connect('destroy', () => this._overlayGlassActors.delete(banner));

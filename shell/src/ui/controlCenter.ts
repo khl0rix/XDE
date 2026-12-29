@@ -78,6 +78,16 @@ export class MacOSControlCenter {
     private _editOpen = false;
     private _glassTintSlider: GlassSliderHandle | null = null;
     private _softnessSlider: GlassSliderHandle | null = null;
+    private _dockSizeSlider: GlassSliderHandle | null = null;
+    private _dockMagSizeSlider: GlassSliderHandle | null = null;
+    private _dockMagButtons = new Map<boolean, any>();
+    private _dockHideButtons = new Map<boolean, any>();
+    private _dockMinEffectButtons = new Map<boolean, any>();
+    private _dockMinSlotButtons = new Map<boolean, any>();
+    private _dockBounceButtons = new Map<boolean, any>();
+    private _dockIndicatorButtons = new Map<boolean, any>();
+    private _dockStackButtons = new Map<boolean, any>();
+    private _dockTooltipButtons = new Map<boolean, any>();
     private _iconButtons = new Map<IconStyleKey, any>();
     private _tintColorButtons = new Map<string, any>();
     private _tintColorRow: any = null;
@@ -463,7 +473,7 @@ export class MacOSControlCenter {
         controls.add_child(next.b);
         card.add_child(controls);
 
-        this._sharedGroup?.attachCapsule(card, MaterialTier.CapsuleLiquidGlass, 26, true);
+        this._sharedGroup?.attachCapsule(card, MaterialTier.CapsuleLiquidGlass, 14, true);
         return card;
     }
 
@@ -600,7 +610,7 @@ export class MacOSControlCenter {
         });
 
         if (opts.glass !== false) {
-            this._sharedGroup?.attachCapsule(card, MaterialTier.CapsuleLiquidGlass, 24, true);
+            this._sharedGroup?.attachCapsule(card, MaterialTier.CapsuleLiquidGlass, 14, true);
         } else {
             // Embedded in another glass card (Edit drawer): no nested capsule
             // background/padding of its own, just the track + labels.
@@ -620,18 +630,47 @@ export class MacOSControlCenter {
     }
 
     private _buildEditControlsDrawer(): any {
-        const card = new St.BoxLayout({
+        const wrapper = new St.BoxLayout({
             vertical: true,
             style_class: 'xde-cc-edit-drawer',
             visible: false,
             x_expand: true,
             reactive: true,
         });
+        const scroll = new St.ScrollView({
+            style_class: 'xde-cc-edit-scroll',
+            hscrollbar_policy: St.PolicyType.NEVER,
+            vscrollbar_policy: St.PolicyType.AUTOMATIC,
+            overlay_scrollbars: true,
+            x_expand: true,
+        });
+        const card = new St.BoxLayout({
+            vertical: true,
+            style_class: 'xde-cc-edit-inner',
+            x_expand: true,
+        });
+        scroll.set_child(card);
+        wrapper.add_child(scroll);
 
-        // macOS 27 continuous Liquid Glass transparency slider (ultra-clear ->
-        // fully tinted), replacing the old clear/balanced/frosted preset row.
-        // Dragging applies live and persists via `glass-tint`; the legacy
-        // preset key is kept synced by ConfigManager for rollback.
+        const addToggleRow = (
+            title: string,
+            buttons: Map<boolean, any>,
+            onLabel: string,
+            offLabel: string,
+            onPick: (val: boolean) => void,
+        ) => {
+            card.add_child(new St.Label({ text: title, style_class: 'xde-cc-slider-title' }));
+            const row = new St.BoxLayout({ style_class: 'xde-cc-seg-row', x_expand: true });
+            for (const [val, label] of [[true, onLabel], [false, offLabel]] as const) {
+                const b = new St.Button({ label, style_class: 'xde-cc-seg-btn', x_expand: true, reactive: true });
+                b.connect('clicked', () => onPick(val));
+                row.add_child(b);
+                buttons.set(val, b);
+            }
+            card.add_child(row);
+        };
+
+        // macOS 27 continuous Liquid Glass transparency slider
         this._glassTintSlider = this._makeGlassSlider(
             'Liquid Glass',
             'circle-half-full-symbolic',
@@ -642,9 +681,6 @@ export class MacOSControlCenter {
         card.add_child(this._glassTintSlider.card);
 
         // Animation Softness: rescales spring damping (firm <-> loose).
-        // Dragging applies live — config onChange syncs it into
-        // animationPolicy, and springs/gel read it per frame / per press,
-        // so even the release wobble of the next tap reflects the drag.
         this._softnessSlider = this._makeGlassSlider(
             'Softness',
             'weather-fog-symbolic',
@@ -653,6 +689,45 @@ export class MacOSControlCenter {
         );
         this._softnessSlider.setValue(this._config.current.animationSoftness);
         card.add_child(this._softnessSlider.card);
+
+        // ---- Desktop & Dock (macOS-style Dock configuration) ----
+        card.add_child(new St.Label({ text: 'Dock', style_class: 'xde-cc-section-header' }));
+
+        this._dockSizeSlider = this._makeGlassSlider(
+            'Dock Size',
+            'zoom-fit-best-symbolic',
+            (val) => this._config.setDockIconSize(24 + val * (96 - 24)),
+            { glass: false, leftLabel: 'Small', rightLabel: 'Large' },
+        );
+        this._dockSizeSlider.setValue((this._config.current.dockIconSize - 24) / (96 - 24));
+        card.add_child(this._dockSizeSlider.card);
+
+        addToggleRow('Hover Magnification', this._dockMagButtons, 'On', 'Off',
+            (v) => this._config.setDockMagnification(v));
+
+        this._dockMagSizeSlider = this._makeGlassSlider(
+            'Magnification Size',
+            'zoom-in-symbolic',
+            (val) => this._config.setDockMagnificationSize(36 + val * (128 - 36)),
+            { glass: false, leftLabel: 'Subtle', rightLabel: 'Max' },
+        );
+        this._dockMagSizeSlider.setValue((this._config.current.dockMagnificationSize - 36) / (128 - 36));
+        card.add_child(this._dockMagSizeSlider.card);
+
+        addToggleRow('Auto-Hide Dock', this._dockHideButtons, 'On', 'Off',
+            (v) => this._config.setDockIntellihide(v));
+        addToggleRow('Minimize Effect', this._dockMinEffectButtons, 'Genie', 'Scale',
+            (v) => this._config.setEnableMagicLamp(v));
+        addToggleRow('Minimize Windows Into', this._dockMinSlotButtons, 'Dock Slot', 'App Icon',
+            (v) => this._config.setDockMinimizeToSlot(v));
+        addToggleRow('Animate Opening Apps', this._dockBounceButtons, 'On', 'Off',
+            (v) => this._config.setDockAnimateOpening(v));
+        addToggleRow('Open App Indicators', this._dockIndicatorButtons, 'On', 'Off',
+            (v) => this._config.setDockShowIndicators(v));
+        addToggleRow('Downloads Stack', this._dockStackButtons, 'On', 'Off',
+            (v) => this._config.setDockDownloadsStack(v));
+        addToggleRow('Dock Icon Labels', this._dockTooltipButtons, 'On', 'Off',
+            (v) => this._config.setDockShowTooltips(v));
 
         card.add_child(new St.Label({ text: 'App Icon Style', style_class: 'xde-cc-slider-title' }));
         const iRow = new St.BoxLayout({ style_class: 'xde-cc-seg-row', x_expand: true });
@@ -722,15 +797,8 @@ export class MacOSControlCenter {
         }
         card.add_child(dRow);
 
-        card.add_child(new St.Label({ text: 'Tiled Window Margins', style_class: 'xde-cc-slider-title' }));
-        const mRow = new St.BoxLayout({ style_class: 'xde-cc-seg-row', x_expand: true });
-        for (const [key, label] of [[true, 'On'], [false, 'Off']] as const) {
-            const b = new St.Button({ label, style_class: 'xde-cc-seg-btn', x_expand: true, reactive: true });
-            b.connect('clicked', () => this._config.setTileMargins(key));
-            mRow.add_child(b);
-            this._tileMarginButtons.set(key, b);
-        }
-        card.add_child(mRow);
+        addToggleRow('Tiled Window Margins', this._tileMarginButtons, 'On', 'Off',
+            (v) => this._config.setTileMargins(v));
 
         card.add_child(new St.Label({ text: 'Green Button Click', style_class: 'xde-cc-slider-title' }));
         const gRow = new St.BoxLayout({ style_class: 'xde-cc-seg-row', x_expand: true });
@@ -743,28 +811,47 @@ export class MacOSControlCenter {
         card.add_child(gRow);
 
         const hint = new St.Label({
-            text: 'Applies to XDE only. Restart open apps if buttons do not move.',
+            text: 'Tip: Drag a Dock divider up/down to resize the Dock. Restart open apps if window buttons do not move.',
             style_class: 'xde-cc-edit-hint',
         });
         hint.clutter_text.line_wrap = true;
         card.add_child(hint);
 
-        this._sharedGroup?.attachCapsule(card, MaterialTier.CapsuleLiquidGlass, 22, true);
+        this._sharedGroup?.attachCapsule(wrapper, MaterialTier.CapsuleLiquidGlass, 14, true);
         this._syncEditPills();
-        return card;
+        return wrapper;
     }
 
     private _syncEditPills(): void {
-        this._glassTintSlider?.setValue(this._config.current.glassTint);
-        this._softnessSlider?.setValue(this._config.current.animationSoftness);
+        const c = this._config.current;
+        this._glassTintSlider?.setValue(c.glassTint);
+        this._softnessSlider?.setValue(c.animationSoftness);
+        this._dockSizeSlider?.setValue((c.dockIconSize - 24) / (96 - 24));
+        this._dockMagSizeSlider?.setValue((c.dockMagnificationSize - 36) / (128 - 36));
+        if (this._dockMagSizeSlider && isActorAlive(this._dockMagSizeSlider.card))
+            this._dockMagSizeSlider.card.visible = c.dockMagnification;
+        const syncBool = (map: Map<boolean, any>, val: boolean) => {
+            for (const [k, b] of map) {
+                if (k === val) b.add_style_class_name('active');
+                else b.remove_style_class_name('active');
+            }
+        };
+        syncBool(this._dockMagButtons, c.dockMagnification);
+        syncBool(this._dockHideButtons, c.dockIntellihide);
+        syncBool(this._dockMinEffectButtons, c.enableMagicLamp);
+        syncBool(this._dockMinSlotButtons, c.dockMinimizeToSlot);
+        syncBool(this._dockBounceButtons, c.dockAnimateOpening);
+        syncBool(this._dockIndicatorButtons, c.dockShowIndicators);
+        syncBool(this._dockStackButtons, c.dockDownloadsStack);
+        syncBool(this._dockTooltipButtons, c.dockShowTooltips);
         for (const [k, b] of this._iconButtons) {
-            if (k === this._config.current.iconStyle) b.add_style_class_name('active');
+            if (k === c.iconStyle) b.add_style_class_name('active');
             else b.remove_style_class_name('active');
         }
         if (isActorAlive(this._tintColorRow))
-            this._tintColorRow.visible = this._config.current.iconStyle === 'tinted';
+            this._tintColorRow.visible = c.iconStyle === 'tinted';
         for (const [k, b] of this._tintColorButtons) {
-            const active = k === this._config.current.iconTintColor;
+            const active = k === c.iconTintColor;
             if (active) b.add_style_class_name('active');
             else b.remove_style_class_name('active');
             // Swatches carry their colour inline, which would hide the
@@ -775,19 +862,16 @@ export class MacOSControlCenter {
             }
         }
         for (const [k, b] of this._winBtnSideButtons) {
-            if (k === this._config.current.windowControlsSide) b.add_style_class_name('active');
+            if (k === c.windowControlsSide) b.add_style_class_name('active');
             else b.remove_style_class_name('active');
         }
         for (const [k, b] of this._dblClickButtons) {
-            if (k === this._config.current.titlebarDoubleClickAction) b.add_style_class_name('active');
+            if (k === c.titlebarDoubleClickAction) b.add_style_class_name('active');
             else b.remove_style_class_name('active');
         }
-        for (const [k, b] of this._tileMarginButtons) {
-            if (k === this._config.current.tileMargins) b.add_style_class_name('active');
-            else b.remove_style_class_name('active');
-        }
+        syncBool(this._tileMarginButtons, c.tileMargins);
         for (const [k, b] of this._greenBtnButtons) {
-            if (k === this._config.current.greenButtonAction) b.add_style_class_name('active');
+            if (k === c.greenButtonAction) b.add_style_class_name('active');
             else b.remove_style_class_name('active');
         }
     }
@@ -1071,6 +1155,17 @@ export class MacOSControlCenter {
                 if (this._editPanel) this._editPanel.visible = false;
             }
         });
+    }
+
+    public openWithEdit(): void {
+        if (!this._isOpen)
+            this.open(false);
+        this._editOpen = true;
+        if (isActorAlive(this._editPanel)) {
+            this._editPanel.visible = true;
+            this._syncEditPills();
+            this._sharedGroup?.syncAll();
+        }
     }
 
     public toggle(): void {

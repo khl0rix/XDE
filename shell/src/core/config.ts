@@ -143,6 +143,10 @@ export interface XdeConfig {
     dockIconSize: number;
     dockIntellihide: boolean;
     dockMagnification: boolean;
+    dockMagnificationSize: number;
+    dockAnimateOpening: boolean;
+    dockShowIndicators: boolean;
+    dockShowTooltips: boolean;
     glassClarity: ClarityKey;
     glassClarityMode: GlassClarityMode;
     /** Continuous macOS 27 glass tint, 0 = ultra-clear … 1 = fully tinted. */
@@ -289,9 +293,13 @@ export class ConfigManager {
             reduceMotion: bool('reduce-motion', false),
             compact: str('visual-profile', 'standard') === 'compact',
             enableDock: bool('enable-dock', true),
-            dockIconSize: int('dock-icon-size', 48),
+            dockIconSize: Math.max(24, Math.min(96, int('dock-icon-size', 48))),
             dockIntellihide: bool('dock-intellihide', false),
             dockMagnification: bool('dock-magnification', true),
+            dockMagnificationSize: Math.max(36, Math.min(128, int('dock-magnification-size', 82))),
+            dockAnimateOpening: bool('dock-animate-opening', true),
+            dockShowIndicators: bool('dock-show-indicators', true),
+            dockShowTooltips: bool('dock-show-tooltips', true),
             glassClarity,
             glassTint,
             animationSoftness,
@@ -406,6 +414,56 @@ export class ConfigManager {
         this._setKey('icon-tint-color',
             s => s.set_string('icon-tint-color', color),
             { iconTintColor: color });
+    }
+
+    public setDockIconSize(size: number): void {
+        const clamped = Math.max(24, Math.min(96, Math.round(size)));
+        this._setKey('dock-icon-size',
+            s => s.set_int('dock-icon-size', clamped),
+            { dockIconSize: clamped });
+    }
+
+    public setDockIntellihide(on: boolean): void {
+        this._setKey('dock-intellihide',
+            s => s.set_boolean('dock-intellihide', on),
+            { dockIntellihide: on });
+    }
+
+    public setDockMagnification(on: boolean): void {
+        this._setKey('dock-magnification',
+            s => s.set_boolean('dock-magnification', on),
+            { dockMagnification: on });
+    }
+
+    public setDockMagnificationSize(size: number): void {
+        const clamped = Math.max(36, Math.min(128, Math.round(size)));
+        this._setKey('dock-magnification-size',
+            s => s.set_int('dock-magnification-size', clamped),
+            { dockMagnificationSize: clamped });
+    }
+
+    public setDockAnimateOpening(on: boolean): void {
+        this._setKey('dock-animate-opening',
+            s => s.set_boolean('dock-animate-opening', on),
+            { dockAnimateOpening: on });
+    }
+
+    public setDockShowIndicators(on: boolean): void {
+        this._setKey('dock-show-indicators',
+            s => s.set_boolean('dock-show-indicators', on),
+            { dockShowIndicators: on });
+    }
+
+    public setDockShowTooltips(on: boolean): void {
+        this._setKey('dock-show-tooltips',
+            s => s.set_boolean('dock-show-tooltips', on),
+            { dockShowTooltips: on });
+    }
+
+    public setEnableMagicLamp(on: boolean): void {
+        this._setKey('enable-magic-lamp',
+            s => s.set_boolean('enable-magic-lamp', on),
+            { enableMagicLamp: on });
     }
 
     public setDockMinimizeToSlot(on: boolean): void {

@@ -1321,7 +1321,7 @@ window .content-pane headerbar { border-radius: 0 14px 0 0; }
 window headerbar button:not(.close):not(.maximize):not(.minimize) {
     transition: background-color 110ms ease-out;
 }
-window popover > contents, window menu { border-radius: 16px; padding: 5px; }
+window popover > contents, window menu { border-radius: 14px; padding: 5px; }
 window popover modelbutton, window menu menuitem { min-height: 24px; padding: 1px 9px; border-radius: 8px; }
 window popover modelbutton:hover, window menu menuitem:hover { background-color: #0a74df; color: white; }
 window entry:not(.flat), window spinbutton { border-radius: 8px; }

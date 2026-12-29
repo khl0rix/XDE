@@ -26,7 +26,7 @@ fi
 cp install.sh uninstall.sh rollback.sh README.md packaging/copyright "$out/"
 mkdir -p "$out/docs/images"
 cp docs/images/launcher.png "$out/docs/images/"
-cp docs/{visual-27-zh,dock-operations-zh}.md "$out/docs/"
+cp docs/{visual-27,dock-operations}.md "$out/docs/"
 cp LICENSE "$out/"
 cp packaging/manage.sh "$out/"
 echo "$VERSION" >"$out/VERSION"

@@ -124,6 +124,9 @@ export class PanelPopovers {
     private _sysTitleLbl: any = null;
     private _sysBigLbl: any = null;
     private _sysSubLbl: any = null;
+    private _sysRingCanvas: any = null;
+    private _ncDateDayLbl: any = null;
+    private _ncDateSubLbl: any = null;
     private _weatherInfo: any = null;
     private _weatherInfoSignalId = 0;
     private _weatherTriedAtUs = 0;
@@ -157,7 +160,7 @@ export class PanelPopovers {
             if (!isActorAlive(child)) return;
             this._glass.attach(child, {
                 tier: MaterialTier.FrostedLiquidGlass,
-                cornerRadius: 23,
+                cornerRadius: 14,
                 interactivePointer: false,
             });
         };
@@ -216,7 +219,7 @@ export class PanelPopovers {
 
         const effect = this._glass.attach(card, {
             tier: MaterialTier.FrostedLiquidGlass,
-            cornerRadius: 16,
+            cornerRadius: 14,
             interactivePointer: false,
         });
         trackActor(overlay);
@@ -824,17 +827,26 @@ export class PanelPopovers {
         });
 
         const hdr = new St.BoxLayout({ style_class: 'xde-nc-header', x_expand: true });
-        hdr.add_child(new St.Label({ text: 'Notification Center', style_class: 'xde-nc-title', x_expand: true, y_align: Clutter.ActorAlign.CENTER }));
-        const clearBtn = new St.Button({ label: 'Clear', style_class: 'xde-nc-clear-pill', reactive: true });
+        const dateCol = new St.BoxLayout({ vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER });
+        this._ncDateDayLbl = new St.Label({ text: 'Today', style_class: 'xde-nc-weekday' });
+        this._ncDateSubLbl = new St.Label({ text: '', style_class: 'xde-nc-title' });
+        dateCol.add_child(this._ncDateDayLbl);
+        dateCol.add_child(this._ncDateSubLbl);
+        hdr.add_child(dateCol);
+        const clearBtn = new St.Button({ label: 'Clear All', style_class: 'xde-nc-clear-pill', reactive: true, y_align: Clutter.ActorAlign.CENTER });
         clearBtn.connect('clicked', () => this._clearAllNotifications());
         hdr.add_child(clearBtn);
         this._ncRoot.add_child(hdr);
-        this._week = new St.BoxLayout({ style_class: 'xde-calendar-week', x_align: Clutter.ActorAlign.CENTER });
-        this._ncRoot.add_child(this._week);
 
         // macOS widget grid above the notifications: medium clock/calendar
-        // card spanning both columns, then weather + battery/system smalls.
+        // card spanning both columns, then weather + battery ring smalls.
         this._ncRoot.add_child(this._buildWidgets());
+
+        const sectionHdr = new St.Label({
+            text: 'Notifications',
+            style_class: 'xde-nc-section-label',
+        });
+        this._ncRoot.add_child(sectionHdr);
 
         const scroll = new St.ScrollView({
             style_class: 'xde-nc-scroll',
@@ -861,22 +873,34 @@ export class PanelPopovers {
 
         // Capture before header text, scrollbar and children are painted.
         this._ncGlass = this._glass.createSharedGroup(this._ncRoot, 14);
-        this._ncGlass.attachCapsule(clearBtn, MaterialTier.CapsuleLiquidGlass, 14);
-        this._ncGlass.attachCapsule(settingsBtn, MaterialTier.CapsuleLiquidGlass, 16);
-        this._ncGlass.attachCapsule(this._week, MaterialTier.FrostedLiquidGlass, 20);
+        this._ncGlass.attachCapsule(clearBtn, MaterialTier.CapsuleLiquidGlass, 13);
+        this._ncGlass.attachCapsule(settingsBtn, MaterialTier.CapsuleLiquidGlass, 14);
         for (const card of this._widgetCards)
             this._ncGlass.attachCapsule(card, MaterialTier.FrostedLiquidGlass, WIDGET_RADIUS);
 
         // Persistent reusable empty-state card (glass attached ONCE!)
-        this._ncEmptyCard = new St.BoxLayout({ vertical: true, style_class: 'xde-nc-empty-card', height: 82, x_expand: true, y_expand: false });
-        this._ncEmptyCard.add_child(new St.Label({
-            text: 'No Recent Notifications',
-            style_class: 'xde-nc-empty-label', y_expand: true, y_align: Clutter.ActorAlign.CENTER,
+        this._ncEmptyCard = new St.BoxLayout({ vertical: true, style_class: 'xde-nc-empty-card', height: 92, x_expand: true, y_expand: false });
+        const emptyInner = new St.BoxLayout({ vertical: true, style_class: 'xde-nc-empty-inner', x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER, y_expand: true });
+        emptyInner.add_child(new St.Icon({
+            icon_name: 'preferences-system-notifications-symbolic',
+            icon_size: 20,
+            style_class: 'xde-nc-empty-icon',
             x_align: Clutter.ActorAlign.CENTER,
         }));
+        emptyInner.add_child(new St.Label({
+            text: 'No Notifications',
+            style_class: 'xde-nc-empty-label',
+            x_align: Clutter.ActorAlign.CENTER,
+        }));
+        emptyInner.add_child(new St.Label({
+            text: 'You’re all caught up',
+            style_class: 'xde-nc-empty-sub',
+            x_align: Clutter.ActorAlign.CENTER,
+        }));
+        this._ncEmptyCard.add_child(emptyInner);
         trackActor(this._ncEmptyCard);
         this._ncList.add_child(this._ncEmptyCard);
-        this._ncGlass?.attachCapsule(this._ncEmptyCard, MaterialTier.FrostedLiquidGlass, 23);
+        this._ncGlass?.attachCapsule(this._ncEmptyCard, MaterialTier.FrostedLiquidGlass, 14);
 
         // Live sync when notifications arrive/clear while NC is open
         const tray = Main.messageTray;
@@ -986,7 +1010,7 @@ export class PanelPopovers {
                     trackActor(card);
                     card.connect('clicked', () => this.closeNotificationCenter());
                     this._ncList.add_child(card);
-                    this._ncGlass?.attachCapsule(card, MaterialTier.FrostedLiquidGlass, 23);
+                    this._ncGlass?.attachCapsule(card, MaterialTier.FrostedLiquidGlass, 14);
                     rec = { card, notif };
                     this._ncCardPool.set(notif, rec);
                 }
@@ -1019,6 +1043,7 @@ export class PanelPopovers {
     }
 
     private _showWeek(offset: number): void {
+        if (!isActorAlive(this._week)) return;
         this._week.destroy_all_children();
         const today = GLib.DateTime.new_now_local();
         const monday = today.add_days(1 - today.get_day_of_week() + offset * 7);
@@ -1120,16 +1145,56 @@ export class PanelPopovers {
         weather.body.add_child(this._weatherSubLbl);
         row2.add_child(weather.card);
 
-        // Small: battery / system status (UPower proxy + power profile).
+        // Small: battery ring gauge (macOS circular Battery widget).
         const system = makeCard('xde-widget-system', WIDGET_SMALL_HEIGHT, () => {
             this.closeNotificationCenter();
             spawnManagedGtkApp('gnome-control-center power');
         });
+        const sTop = new St.BoxLayout({ style_class: 'xde-widget-bat-top', x_expand: true, y_align: Clutter.ActorAlign.CENTER });
+        const ring = new St.DrawingArea({
+            style_class: 'xde-widget-bat-ring',
+            width: 44,
+            height: 44,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        trackActor(ring);
+        ring.connect('repaint', (area: any) => {
+            const cr = area.get_context();
+            const [w, h] = area.get_surface_size();
+            const info = this._readBatteryStatus();
+            const cx = w * 0.5;
+            const cy = h * 0.5;
+            const stroke = Math.max(3, Math.min(w, h) * 0.11);
+            const r = Math.min(w, h) * 0.5 - stroke * 0.7;
+            cr.setOperator(Cairo.Operator.CLEAR);
+            cr.paint();
+            cr.setOperator(Cairo.Operator.OVER);
+            cr.setLineWidth(stroke);
+            cr.setLineCap(Cairo.LineCap.ROUND);
+            // Track
+            cr.arc(cx, cy, r, 0, Math.PI * 2);
+            cr.setSourceRGBA(1, 1, 1, 0.22);
+            cr.stroke();
+            // Fill arc
+            const frac = Math.max(0.02, Math.min(1, info.pct / 100));
+            const start = -Math.PI * 0.5;
+            cr.arc(cx, cy, r, start, start + frac * Math.PI * 2);
+            if (info.charging) cr.setSourceRGBA(0.204, 0.780, 0.349, 0.98);
+            else if (info.pct <= 20) cr.setSourceRGBA(1.0, 0.231, 0.188, 0.98);
+            else cr.setSourceRGBA(0.188, 0.820, 0.345, 0.96);
+            cr.stroke();
+            cr.$dispose();
+        });
+        this._sysRingCanvas = ring;
+        sTop.add_child(ring);
+        const sMeta = new St.BoxLayout({ vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER, style_class: 'xde-widget-bat-meta' });
         const sTitle = titleRow('battery-good-symbolic', 'Battery');
         this._sysTitleLbl = sTitle.label;
-        system.body.add_child(sTitle.row);
-        this._sysBigLbl = new St.Label({ text: '--', style_class: 'xde-widget-big' });
-        system.body.add_child(this._sysBigLbl);
+        sMeta.add_child(sTitle.row);
+        this._sysBigLbl = new St.Label({ text: '--', style_class: 'xde-widget-bat-pct' });
+        sMeta.add_child(this._sysBigLbl);
+        sTop.add_child(sMeta);
+        system.body.add_child(sTop);
         this._sysSubLbl = new St.Label({ text: '', style_class: 'xde-widget-sub' });
         this._sysSubLbl.clutter_text.ellipsize = Pango.EllipsizeMode.END;
         system.body.add_child(this._sysSubLbl);
@@ -1157,6 +1222,10 @@ export class PanelPopovers {
         } catch { /* default 24h */ }
         this._clockTimeLbl.text = clockText(now.get_hour(), now.get_minute(), use24h);
         this._clockDateLbl.text = dateLine(now.format('%A') ?? '', now.format('%B') ?? '', now.get_day_of_month());
+        if (isActorAlive(this._ncDateDayLbl))
+            this._ncDateDayLbl.text = (now.format('%A') ?? 'Today').toUpperCase();
+        if (isActorAlive(this._ncDateSubLbl))
+            this._ncDateSubLbl.text = now.format('%B %-d') ?? '';
         this._calMonthLbl.text = now.format('%B %Y') ?? '';
 
         const key = `${now.get_year()}-${now.get_month()}-${now.get_day_of_month()}`;
@@ -1199,6 +1268,8 @@ export class PanelPopovers {
         this._sysTitleLbl.text = info.present ? 'Battery' : 'System';
         this._sysBigLbl.text = text.big;
         this._sysSubLbl.text = text.sub;
+        if (isActorAlive(this._sysRingCanvas))
+            this._sysRingCanvas.queue_repaint();
     }
 
     private _syncWeatherWidget(): void {
@@ -1415,6 +1486,9 @@ export class PanelPopovers {
         }
         this._batProxy = null;
         this._batCanvas = null;
+        this._sysRingCanvas = null;
+        this._ncDateDayLbl = null;
+        this._ncDateSubLbl = null;
         this._batLimitLbl = null;
         const dateMenu = Main.panel?.statusArea?.dateMenu;
         if (dateMenu?.menu) {

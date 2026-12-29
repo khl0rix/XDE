@@ -341,7 +341,7 @@ xde_glass_effect_init (XdeGlassEffect *self)
     self->tint_amount = -1.0f;
     self->mat = xde_material_get_preset_with_clarity (
         (XdeMaterialTier) self->tier, (XdeGlassClarityMode) self->clarity);
-    self->corner_radius = 20.0f;
+    self->corner_radius = 14.0f;
     self->corners_top = TRUE;
     self->corners_bottom = TRUE;
     self->blur_mix = 1.0f;

@@ -50,7 +50,7 @@ export interface TopBarCallbacks {
  * Unified 28px Borderless macOS 27 Top Bar:
  * - Left: XDE Menu + <App> / File / Edit / View / Window / Help (text-only menus,
  *   no per-item icons) with active frosted capsule highlights.
- * - Right: Standalone Wi-Fi / Battery / IME (`拼`/`A`) / Spotlight / macOS Control Center
+ * - Right: Standalone Wi-Fi / Battery / IME (Pinyin/`A`) / Spotlight / macOS Control Center
  *   trigger / Clock (Notification Center), completely suppressing stock Activities & boxed QuickSettings.
  * - Pure macOS Menu & Submenu Motion:
  *     * Crisp ~40ms pure-opacity in-place open (ZERO scale bounce, ZERO GNOME slide/accordion)
@@ -948,7 +948,7 @@ export class TopBarManager {
             // Reopening mid-dissolve continues from the live opacity/scale;
             // capture before the cancel/reset below destroys them.
             const reopen = this.visible
-                ? { startOpacity: this.opacity, startScale: this.scale_x }
+                ? { startOpacity: this.opacity }
                 : {};
             cancelActorMotion(this);
             this.remove_all_transitions();
@@ -958,8 +958,6 @@ export class TopBarManager {
             const binTarget = this.bin;
             if (isActorAlive(binTarget) && !this.has_style_class_name?.('quick-settings')) {
                 const innerChild = binTarget.get_child?.();
-                const isCandidate = this.has_style_class_name?.('candidate-popup-boxpointer') ||
-                    Boolean(innerChild?.has_style_class_name?.('candidate-popup-content'));
                 // CRITICAL: BoxPointer._init() sets Clutter.OffscreenRedirect.ALWAYS, which redirects
                 // children into an empty transparent FBO so backdrop blits read RGBA(0,0,0,0)!
                 // Disabling offscreen redirect lets XdeGlassEffect blit the live stage framebuffer.
@@ -970,17 +968,14 @@ export class TopBarManager {
                 innerChild?.add_style_class_name?.('xde-glass-surface');
                 fx = glass.attach(binTarget, {
                     tier: MaterialTier.FrostedLiquidGlass,
-                    cornerRadius: isCandidate ? 16 : 15,
+                    cornerRadius: 14,
                     interactivePointer: false,
                 });
             }
             if (animate !== BoxPointer.PopupAnimation.NONE && animationsEnabled() &&
                 !this.has_style_class_name?.('candidate-popup-boxpointer')) {
-                // Grow out of the anchor edge: arrow on top = menu below
-                // the panel (pivot top), arrow at bottom = menu above.
-                const arrowSide = this._arrowSide ?? this.arrowSide;
-                const pivot: [number, number] = [0.5, arrowSide === St.Side.BOTTOM ? 1 : 0];
-                animateMenuPopOpen(this, fx, { pivot, ...reopen });
+                // Match panel battery popover appear animation (in-place opacity snap, no edge/corner scaling).
+                animateMenuPopOpen(this, fx, reopen);
             } else {
                 this.opacity = 255;
                 fx?.set_blur_mix?.(1.0);
@@ -998,12 +993,10 @@ export class TopBarManager {
             cancelActorMotion(this);
             if (animate !== BoxPointer.PopupAnimation.NONE && animationsEnabled() && this.visible) {
                 const fx = isActorAlive(this.bin) ? glass.getEffect(this.bin) : null;
-                const arrowSide = this._arrowSide ?? this.arrowSide;
-                const pivot: [number, number] = [0.5, arrowSide === St.Side.BOTTOM ? 1 : 0];
                 animateMenuPopClose(this, fx, () => {
                     if (isActorAlive(this))
                         origClose.call(this, BoxPointer.PopupAnimation.NONE, onComplete);
-                }, { pivot });
+                });
                 return;
             }
             this.opacity = 255;

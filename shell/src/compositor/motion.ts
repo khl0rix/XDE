@@ -157,6 +157,8 @@ export interface PanelSpringOptions {
      */
     startOpacity?: number;
     startScale?: number;
+    /** Optional duration override (ms) to tighten pop-in/dissolve snappiness. */
+    durationMs?: number;
 }
 
 // Menu-bar controls appear in place. Keep the lens fully computed while
@@ -201,7 +203,10 @@ function springPanel(
         ? Math.abs(endScale - startScale) / scaleRange : 0;
     const remaining = Math.max(opacityFrac, Math.min(1, scaleFrac));
     const params = springParamsFor(preset, getAnimationSoftness());
-    const duration = springInterruptDurationMs(params, remaining);
+    const baseDur = opts.durationMs !== undefined
+        ? Math.max(45, Math.round(opts.durationMs * Math.max(0.25, remaining)))
+        : springInterruptDurationMs(params, remaining);
+    const duration = baseDur;
     return runPresetSpring(actor, preset, s => {
         if (!isActorAlive(actor)) return;
         if (closedScale !== 1 || startScale !== 1) {
@@ -225,43 +230,42 @@ function springPanel(
     }, { durationMs: duration });
 }
 
-/** Control Center: expands from the menu bar (pivot top, old 0.875 start). */
+/** Control Center: fast in-place opacity snap/dissolve (no edge/corner scaling). */
 export function animateControlCenterOpen(actor: any, effects: any[], done?: () => void): ActiveAnimation {
-    return springPanel(actor, 'ControlCenterOpen', true, effects, done,
-        { pivot: [0.54, 0], closedScale: 0.875 });
+    return springPanel(actor, 'PopoverSnap', true, effects, done,
+        { closedScale: 1, durationMs: 95 });
 }
 export function animateControlCenterClose(actor: any, effects: any[], done?: () => void): ActiveAnimation {
-    // Close shrinks only part-way (0.92) while dissolving — the full 0.875
-    // collapse read as the panel being sucked back into the menu bar.
-    return springPanel(actor, 'ControlCenterClose', false, effects, done,
-        { pivot: [0.54, 0], closedScale: 0.92 });
+    return springPanel(actor, 'PopoverDissolve', false, effects, done,
+        { closedScale: 1, durationMs: 130 });
 }
 
-/** Plain popovers (panel popovers, Bluetooth card, Dock window picker). */
-export function animatePopoverOpen(actor: any, fx?: any): ActiveAnimation {
-    return springPanel(actor, 'PopoverSnap', true, [fx]);
+/** Plain popovers (battery/Wi-Fi popovers, Bluetooth card, Dock window picker). */
+export function animatePopoverOpen(actor: any, fx?: any, opts: PanelSpringOptions = {}): ActiveAnimation {
+    return springPanel(actor, 'PopoverSnap', true, [fx], undefined,
+        { closedScale: 1, durationMs: 72, ...opts });
 }
-export function animatePopoverClose(actor: any, fx?: any, done?: () => void): ActiveAnimation {
-    return springPanel(actor, 'PopoverDissolve', false, [fx], done);
+export function animatePopoverClose(actor: any, fx?: any, done?: () => void, opts: PanelSpringOptions = {}): ActiveAnimation {
+    return springPanel(actor, 'PopoverDissolve', false, [fx], done,
+        { closedScale: 1, durationMs: 120, ...opts });
 }
 
 /**
- * Menus (top-bar BoxPointer menus, glass context menus + submenus): pop
- * from the anchor edge with a slight overshoot, dissolve on close. The
- * caller picks the pivot from the placement (below-anchor menus grow from
- * their top edge, Dock menus from their bottom edge, submenus sideways).
+ * Menus (top-bar BoxPointer menus, app menus, glass context menus + submenus):
+ * match the panel battery popover effect — crisp, fast in-place pure-opacity
+ * snap/dissolve with ZERO corner/edge scaling.
  */
 export function animateMenuPopOpen(
     actor: any, fx?: any, opts: PanelSpringOptions = {},
 ): ActiveAnimation {
-    return springPanel(actor, 'MenuPop', true, [fx], undefined,
-        { closedScale: 0.96, ...opts });
+    return springPanel(actor, 'PopoverSnap', true, [fx], undefined,
+        { startOpacity: opts.startOpacity, closedScale: 1, durationMs: 72 });
 }
 export function animateMenuPopClose(
-    actor: any, fx?: any, done?: () => void, opts: PanelSpringOptions = {},
+    actor: any, fx?: any, done?: () => void, _opts: PanelSpringOptions = {},
 ): ActiveAnimation {
     return springPanel(actor, 'PopoverDissolve', false, [fx], done,
-        { closedScale: 0.98, ...opts });
+        { closedScale: 1, durationMs: 120 });
 }
 
 /**

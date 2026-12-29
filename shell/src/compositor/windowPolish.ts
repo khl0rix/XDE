@@ -1,6 +1,5 @@
-import { animationsEnabled, getAnimationSoftness } from '../core/animationPolicy.js';
-import { springInterruptDurationMs, springParamsFor } from '../core/springTable.js';
-import { cancelActorMotion, runPresetSpring } from './motion.js';
+import { animationsEnabled } from '../core/animationPolicy.js';
+import { animatePopoverOpen, cancelActorMotion, runPresetSpring } from './motion.js';
 import GLib from 'gi://GLib';
 import { easeInOut, settle } from './timing.js';
 import Clutter from 'gi://Clutter';
@@ -374,48 +373,19 @@ export class WindowPolish {
                     actor.set_pivot_point(0, 0);
                     return;
                 }
-                // A re-map mid-spring (workspace switch back, unminimize
-                // without the lamp) continues from the live transform
-                // instead of restarting from the closed state.
-                const startScale = Math.min(1, Math.max(0.9, actor.scale_x || 1));
-                const startTy = Math.max(0, Math.min(12, actor.translation_y || 0));
+                // Match panel battery popover appear animation: crisp in-place
+                // pure-opacity snap with zero corner/center scaling or slide.
                 const startOpacity = Math.max(0, Math.min(255, actor.opacity ?? 255));
-                const fresh = startScale >= 0.999 && startOpacity >= 250;
-                // Full-screen windows fade only: scaling one would pull
-                // its edges in from the screen bezel.
-                const fullscreen = Boolean(win?.is_fullscreen?.());
-                const fromScale = fullscreen ? 1 : fresh ? 0.94 : startScale;
-                const fromTy = fullscreen ? 0 : fresh ? 10 : startTy;
-                const fromOpacity = fresh ? 0 : startOpacity;
-                actor.set_pivot_point(0.5, 0.5);
+                const fresh = startOpacity >= 250;
                 actor.set({
-                    scale_x: fromScale,
-                    scale_y: fromScale,
+                    scale_x: 1.0,
+                    scale_y: 1.0,
                     translation_x: 0,
-                    translation_y: fromTy,
-                    opacity: fromOpacity,
+                    translation_y: 0,
+                    opacity: fresh ? 0 : startOpacity,
                 });
-                const remaining = Math.max(
-                    (255 - fromOpacity) / 255,
-                    Math.min(1, (1 - fromScale) / 0.06),
-                );
-                const duration = springInterruptDurationMs(
-                    springParamsFor('WindowOpen', getAnimationSoftness()), remaining);
-                runPresetSpring(actor, 'WindowOpen', s => {
-                    if (!isActorAlive(actor)) return;
-                    const scale = fromScale + (1 - fromScale) * s;
-                    actor.set_scale(scale, scale);
-                    actor.translation_y = fromTy * (1 - s);
-                    actor.opacity = Math.round(
-                        fromOpacity + (255 - fromOpacity) * Math.min(1, Math.max(0, s) * 1.7));
-                }, () => {
-                    if (isActorAlive(actor)) {
-                        actor.set({ scale_x: 1.0, scale_y: 1.0, translation_y: 0, opacity: 255 });
-                        // Restore the stock pivot: Mutter's size-changed
-                        // morph math assumes (0,0), ours needed centre.
-                        actor.set_pivot_point(0, 0);
-                    }
-                }, { durationMs: duration });
+                actor.set_pivot_point(0, 0);
+                animatePopoverOpen(actor);
             }),
         });
     }
@@ -497,11 +467,9 @@ export class WindowPolish {
             // animation (there is none to suppress).
             runPresetSpring(card, preset, s => {
                 if (!isActorAlive(card)) return;
-                const scale = 1 - 0.04 * s;
-                card.set_scale(scale, scale);
-                card.translation_y = 4 * s;
+                // In-place optical dissolve matching panel battery popover (no scale shrink).
                 card.opacity = Math.round(startOpacity * (1 - Math.min(1, Math.max(0, s) * 1.25)));
-                try { blur.radius = 20 * Math.min(1, Math.max(0, s)); } catch { /* ignore */ }
+                try { blur.radius = 16 * Math.min(1, Math.max(0, s)); } catch { /* ignore */ }
             }, () => {
                 this._activeSnapshots.delete(card);
                 if (isActorAlive(card))
@@ -995,9 +963,9 @@ export class WindowPolish {
             const shouldClip = !fullscreen && radius > 0.5 && actorW > 20 && actorH > 20;
             roundedEffect.enabled = shouldClip;
             if (shouldClip) {
-                // One physical pixel, shaded within the original alpha mask.
+                // Dual optical perimeter rim: 1px dark outer hairline + 1px white inner specular rim.
                 const borderW = 1;
-                const borderA = focused ? 0.19 : 0.10;
+                const borderA = focused ? 0.28 : 0.16;
                 roundedEffect.update(bx1, by1, bx2, by2, radius, 0.0, borderW, 1.0, 1.0, 1.0, borderA);
             }
         }

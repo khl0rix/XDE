@@ -27,7 +27,7 @@
 #                    (default "black white blue dark light")
 #
 # Companion checklist with per-shot macOS 27 checkpoints and expected
-# geometry/colour values: docs/visual-baseline-zh.md.
+# geometry/colour values: docs/visual-baseline.md.
 # NOTE: written on Ubuntu 24.04 without GNOME 50; not yet run on the
 # target machine. Scene entry points use extension internals via
 # org.gnome.Shell.Eval (unsafe-mode, isolated session only).
@@ -387,7 +387,7 @@ sc_opaque() {
 sc_lock() {
     # Best-effort and LAST: locking the isolated headless shell is safe,
     # but Eval/screenshot may be refused while locked. That is a SKIP
-    # (verify manually per docs/visual-baseline-zh.md), not a FAIL.
+    # (verify manually per docs/visual-baseline.md), not a FAIL.
     run 'let Main;
          try{ Main=imports.ui.main; }
          catch(e){ return "SKIP:imports.ui.main unavailable in Eval"; }

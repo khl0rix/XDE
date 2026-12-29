@@ -1,66 +1,85 @@
 # XDE 27
 
-面向 Ubuntu Desktop 26.04 amd64、GNOME Shell 50 和 Mutter 18 的独立 Wayland 登录会话。使用单一扩展 xde@core，Rust 与 C 原生效果库、WGSL 着色器、TypeScript Shell，以及仅供 XDE 使用的 GTK 样式。保留 Ubuntu 登录选项。
+**English** | [简体中文](README.zh-CN.md)
 
-![XDE 27 应用启动器，隔离 GNOME Shell 测试截图](docs/images/launcher.png)
+A standalone Wayland desktop session for Ubuntu Desktop 26.04 amd64, GNOME Shell 50, and Mutter 18. Built around a single `xde@core` extension, a native Rust + C effects library, WGSL shaders, a strict TypeScript Shell layer, and XDE-scoped GTK/Qt styling — while leaving the stock Ubuntu login session untouched.
 
-**当前状态**　预览版。已验证源码构建、隔离 Shell 和本地包预检。尚未在全新系统上完成登录、升级及回滚验证。
+![XDE 27 Application Launcher in an isolated GNOME Shell test](docs/images/launcher.png)
 
-## 离线安装
+**Status:** Preview. Verified with source builds, isolated Shell checks, and local Debian package preflight. Live login, upgrade, and rollback are still being tested across machines.
 
-从 GitHub 仓库的 Releases 页面下载预览版安装包及 SHA256SUMS。可在下载目录用 `sha256sum --check SHA256SUMS` 校验压缩包。
+## Key Features
 
-在已安装 Ubuntu Desktop 的电脑上解压 XDE-27-ubuntu26.04-amd64.tar.gz，进入 XDE 目录。从有 sudo 权限的普通终端执行以下命令。
+- **Unified Liquid Glass aesthetic:** Consistent `14px` corner radius across floating windows, menus, popovers, dialogs, widgets, and notifications, with a dual optical perimeter rim (thin white inner specular edge + thin dark outer hairline) in WGSL shaders.
+- **Responsive, macOS-aligned motion:** In-place opacity pop-in/dissolve for windows, app menus, context menus, submenus, Control Center, and Launcher (no corner/edge zoom), classic double-hop Dock launch bounce (`18px -> 0 -> 9px -> 0`, `520ms`), preserved Notification Center slide-out, and Genie/Scale minimize effects.
+- **Interactive Dock:** Drag either Dock divider vertically to resize icons live (`24–96px`), toggle hover magnification and peak zoom size, switch between minimizing windows into a **Dock Slot** or directly into the **App Icon**, toggle launch bounce, open-app indicators, Downloads stack, icon labels, and auto-hide.
+- **Control Center & Settings:** Scrollable Edit drawer hosting Liquid Glass tint, Animation Softness, full **Dock** configuration, icon finish (`Default` / `Dark` / `Clear` / `Tinted`), window button side, title-bar double-click action, tiled window margins, and green-button behavior.
+- **macOS-style Notification Center:** Date headline header, 2-column widget grid (Clock/Calendar, Weather, circular Cairo Battery ring), grouped notification cards with centered 36px squircle app icons, pill action buttons, and clean empty state.
+- **Adaptive icons & session isolation:** `xde-icons.service` rebuilds `~/.cache/xde/app-icons` whenever applications change; isolated `DCONF_PROFILE=xde` and `bwrap`-mounted GTK3/4 CSS keep Ubuntu's session pristine.
+
+## Offline Installation
+
+Download the preview archive and `SHA256SUMS` from the repository Releases page and verify with `sha256sum --check SHA256SUMS`.
+
+Extract `XDE-27-ubuntu26.04-amd64.tar.gz` on Ubuntu Desktop 26.04 amd64, enter the `XDE` directory, and run from a regular terminal with `sudo` access:
 
 ```bash
 ./install.sh --check
 ./install.sh --offline
 ```
 
-第一条校验文件、检查离线依赖并用 dpkg 试运行。第二条通过 dpkg 按绝对路径安装本地包，不调用 APT 的安装钩子。完成后注销，在登录界面的齿轮菜单选择 XDE。终端若继承 NoNewPrivs，可按 Alt+F2 启动 /usr/bin/ptyxis --standalone。
+The first command verifies checksums, validates offline dependencies, and runs a `dpkg` dry run. The second installs the local `.deb` via `dpkg` without invoking APT install hooks. Log out afterwards and choose **XDE** from the login screen gear menu. If your terminal inherits `NoNewPrivs`, press `Alt+F2` and launch `/usr/bin/ptyxis --standalone`.
 
-发行包内含 xde-desktop、Inter 字体、bubblewrap、dconf-cli 和本地 APT 索引。基础 GNOME 桌面、GDM、Yaru、Mutter 18 及其系统依赖由 Ubuntu Desktop 提供。精简系统需先补齐桌面环境。包内 SHA256SUMS 用于校验完整性，请从可信来源取得压缩包。
+The release bundle includes `xde-desktop`, Inter fonts, `bubblewrap`, `dconf-cli`, and a local APT index. Base GNOME, GDM, Yaru, and Mutter 18 come from Ubuntu Desktop.
 
-## 从源码安装和构建
+## Build & Install from Source
 
 ```bash
 ./install.sh
 ```
 
-在线入口通过 APT 安装构建依赖，按 Cargo.lock 和 shell/package-lock.json 构建，再安装 Debian 包。构建环境已有依赖时，执行 ./build-release.sh 生成 release/XDE 和离线压缩包。需要 rustc、cargo、npm、Meson、Ninja、Mutter 18 开发包、GObject Introspection、Python 3、dpkg-dev、curl 和 Ubuntu 软件源索引。离线安装无需编译工具。
+Installs build dependencies via APT, compiles using `Cargo.lock` and `shell/package-lock.json`, packages a `.deb`, and installs it. When dependencies are already installed, run `./build-release.sh` (or `./build-release.sh --online-only` to skip bundling offline Ubuntu `.deb` dependencies) to generate `release/XDE`.
 
-## 升级与恢复
+Requirements: `rustc`, `cargo`, `npm`, `meson`, `ninja`, `libmutter-18-dev`, `gobject-introspection`, `python3`, `dpkg-dev`, `curl`, and Ubuntu package indexes.
 
-再次运行安装命令升级。首次接管旧安装前，脚本将原有 XDE 系统文件保存在 /var/backups/xde-desktop。./rollback.sh 恢复前一个包，首次安装时恢复原有文件。./uninstall.sh 移除发行包并还原首次安装前的 XDE，保留个人配置和共享依赖。请通过脚本安装以建立恢复点。操作完成后重新登录。
+## Upgrade, Rollback & Uninstall
 
-## 图标与外观
+Re-run the installer to upgrade. Before taking over an existing manual install, XDE snapshots prior system files under `/var/backups/xde-desktop`.
 
-- XDE 登录时和应用目录变化时，xde-icons.service 读取当前图标风格并重建 ~/.cache/xde/app-icons。控制中心可选择默认、深色或透明风格。新安装的 AppImage 需要桌面入口。
-- 应用图标使用统一轮廓和自适应底色，文件缩略图与废纸篓保留原有语义。图标原图位于 icons/originals，生成缓存无需纳入项目。
-- GTK 主题应用于受管启动项。Ptyxis 直接启动以保留终端提权能力。现有用户偏好保存在独立的 XDE dconf 配置中。
-- 参阅 [外观与测试](docs/visual-27-zh.md) 和 [Dock 操作](docs/dock-operations-zh.md)。
+- `./rollback.sh` restores the previous package (or the original snapshot on first install).
+- `./uninstall.sh` removes `xde-desktop` and restores pre-install XDE files while preserving personal settings and shared dependencies.
 
-## 源码导航
+Log out and back in after any package operation.
 
-| 目录 | 内容 |
+## Icons & Appearance
+
+- `xde-icons.service` reads the active icon style (`default`, `dark`, `clear`, or `tinted`) on XDE login and application directory changes and rebuilds `~/.cache/xde/app-icons`.
+- App icons use a unified contour and adaptive plate; file thumbnails and Trash keep their native semantics. Source icons live in `icons/originals`.
+- GTK stylesheets apply only inside managed XDE launches. Ptyxis launches directly to preserve terminal privilege escalation.
+- See [Visual Baseline & Testing](docs/visual-27.md), [Dock Operations](docs/dock-operations.md), [Window Behavior](docs/window-behavior.md), [14-Inch Display Tuning](docs/display-14.md), and [Qt / Electron Layer](session/QT-ELECTRON.md).
+
+## Repository Layout
+
+| Directory | Contents |
 | --- | --- |
-| `shell/src` | GNOME Shell 入口、Dock、启动器、控制中心和窗口效果 |
-| `crates`、`bridge` | Rust 原生引擎、着色器、图标生成器和 C 接口 |
-| `themes`、`assets`、`icons`、`wallpaper` | 样式模板、源图标、光标与壁纸 |
-| `session`、`systemd` | GDM 会话、独立 dconf 配置和图标监听 |
-| `packaging`、`tests` | Debian 打包、安装恢复与验证脚本 |
+| `shell/src` | GNOME Shell entry, Dock, Launcher, Spotlight, Control Center, Notification Center, and window effects |
+| `crates`, `bridge` | Rust native engine, WGSL shaders, adaptive icon generator, and C/GIR bridge |
+| `themes`, `assets`, `icons`, `wallpaper` | Style templates, source icons, cursors, and wallpapers |
+| `session`, `systemd` | GDM session, isolated dconf profile, Qt/Electron setup, and icon watcher units |
+| `packaging`, `tests` | Debian packaging, snapshot/rollback helpers, and test suites |
 
-## 验证
+## Verification
 
 ```bash
 cargo test --workspace --locked
+node --test tests/*.test.mjs
 bash tests/gtk27.sh
 bash tests/release.sh
 XDE_MATRIX=1 bash tests/visual27.sh
 ```
 
-发行包测试需要已构建的源码、gjs 及 python3-cairo。隔离的 GNOME Shell 截图测试需要支持虚拟显示的 GNOME 50 环境。实际登录、显卡驱动和硬件交互仍需在目标机验证。
+Package tests require a built tree, `gjs`, and `python3-cairo`. Isolated GNOME Shell screenshot tests require a headless-capable GNOME 50 environment. Real login, GPU drivers, and hardware interactions should be verified on target hardware.
 
-## 许可
+## License
 
-XDE 代码按 [GPL-3.0-or-later](LICENSE) 发布。应用图标和商标归各自权利人所有，随附 Ubuntu 软件包适用各自许可证。
+XDE source code is licensed under [GPL-3.0-or-later](LICENSE). Application icons and trademarks belong to their respective owners; bundled Ubuntu packages retain their own licenses.
