@@ -1,0 +1,1201 @@
+/* XDE macOS 27 — GTK4 / Libadwaita light theme.
+ * Light counterpart of the dark base, selector-for-selector (macOS 27:
+ * edge-to-edge tinted sidebar, unified toolbar, ~14px corners).
+ * Rendered by scripts/render-theme.py after the traffic-light section
+ * and the shared gtk/files rules; keep in sync with the dark base. */
+window {
+    font-family: Inter, "Noto Sans CJK SC", sans-serif;
+    font-size: 10pt;
+}
+window headerbar .title { font-weight: 600; }
+window .caption, window .subtitle { font-size: 9pt; }
+window .monospace { font-family: monospace; }
+
+/* =========================================================================
+ * macOS Frosted Glass Visual Polish + Clean Aligned HeaderBar + CMY Dots
+ * GTK4 / Libadwaita (Files, Settings, Terminal, Text Editor, Loupe, Papers)
+ * ========================================================================= */
+
+/* Solid content canvas. Only transient surfaces use glass.
+ * macOS 27: unified ~14px window corners (Shell clips; cornerScale 1.0),
+ * edge-to-edge tinted sidebar, unified toolbar bar, glass traffic lights. */
+window.background {
+    background-color: #f5f5f7;
+    color: rgba(29, 29, 31, 0.88);
+    transition: background-color 160ms ease;
+}
+
+.sidebar-pane,
+navigation-sidebar,
+placessidebar,
+list.navigation-sidebar {
+    /* Edge-to-edge: square corners flush with window edge, translucent tint
+     * so the glass shows through, hairline divider against the content. */
+    background-color: rgba(233, 235, 239, 0.84);
+    margin: 0;
+    border-radius: 0;
+    box-shadow: inset -1px 0 0 rgba(0, 0, 0, 0.11);
+    padding: 4px 0;
+    transition: background-color 160ms ease;
+}
+
+navigation-sidebar row,
+placessidebar row,
+list.navigation-sidebar > row {
+    border-radius: 8px;
+    margin: 1px 4px;
+    padding: 0 8px;
+    min-height: 32px;
+    font-size: 13px;
+    transition: background-color 140ms ease;
+}
+
+navigation-sidebar row > box,
+placessidebar row > box,
+list.navigation-sidebar > row > box {
+    margin-left: 0;
+    padding-left: 2px;
+    padding-right: 4px;
+    border-spacing: 8px;
+}
+
+placessidebar row image.sidebar-icon,
+navigation-sidebar row image {
+    margin-left: 0;
+    margin-right: 2px;
+    /* No colour tint: macOS 27 restored colourful sidebar icons. */
+}
+
+navigation-sidebar row:hover,
+placessidebar row:hover,
+list.navigation-sidebar > row:hover {
+    background-color: rgba(0, 0, 0, 0.064);
+}
+
+navigation-sidebar row:selected,
+placessidebar row:selected,
+list.navigation-sidebar > row:selected {
+    background-color: rgba(0, 0, 0, 0.112);
+    border-radius: 10px;
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.068);
+    color: #1d1d1f;
+}
+
+navigation-sidebar row:selected:backdrop,
+placessidebar row:selected:backdrop,
+list.navigation-sidebar > row:selected:backdrop {
+    background-color: rgba(0, 0, 0, 0.064);
+    color: rgba(29, 29, 31, 0.78);
+}
+
+selection {
+    background-color: #b9d6f5;
+    color: #1d1d1f;
+}
+
+separator {
+    background-color: rgba(0, 0, 0, 0.096);
+}
+
+/* macOS System Settings grouped inset cards (compact 10px radius, flat crisp rim, 32px rows) */
+preferencespage > scrolledwindow > viewport > clamp > box {
+    margin: 8px 14px;
+    border-spacing: 10px;
+}
+
+list.boxed-list,
+.card {
+    background-color: rgba(0, 0, 0, 0.032);
+    border-radius: 10px;
+    border: 1px solid rgba(0, 0, 0, 0.068);
+    box-shadow: none;
+}
+
+list.boxed-list > row {
+    min-height: 32px;
+    padding: 2px 10px;
+    transition: background-color 140ms ease;
+}
+
+preferencesgroup > box > box > label.heading {
+    font-size: 11px;
+    font-weight: 600;
+    color: rgba(29, 29, 31, 0.60);
+    margin-bottom: 2px;
+}
+
+dropdown > button,
+combobox > box > button {
+    min-height: 24px;
+    border-radius: 7px;
+    padding: 1px 8px;
+    background-color: rgba(0, 0, 0, 0.064);
+    border: 1px solid rgba(0, 0, 0, 0.099);
+}
+
+list.boxed-list > row:hover {
+    background-color: rgba(0, 0, 0, 0.036);
+}
+
+/* macOS 27 unified toolbar: one definite tinted bar with a bottom hairline,
+ * not floating capsule button clusters on transparency. */
+headerbar {
+    min-height: 40px;
+    background-color: rgba(246, 246, 248, 0.96);
+    background-image: linear-gradient(to bottom, rgba(255, 255, 255, 0.40), rgba(255, 255, 255, 0.00) 55%);
+    padding-left: 10px;
+    padding-right: 10px;
+    border-radius: 14px 14px 0 0;
+    box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    transition: background-color 160ms ease;
+}
+
+headerbar:backdrop {
+    background-color: rgba(240, 240, 243, 0.95);
+    background-image: none;
+}
+
+headerbar .title,
+headerbar windowtitle > label.title {
+    font-size: 13.5px;
+    font-weight: 600;
+}
+
+/* Sidebar headerbar is part of the same unified toolbar bar (same tint,
+ * square inner corner where it meets the content headerbar). */
+.sidebar-pane headerbar {
+    background-color: rgba(246, 246, 248, 0.96);
+    background-image: linear-gradient(to bottom, rgba(255, 255, 255, 0.40), rgba(255, 255, 255, 0.00) 55%);
+    border-radius: 14px 0 0 0;
+    box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.12), inset 1px 0 0 rgba(0, 0, 0, 0.06);
+    padding-left: 6px;
+    padding-right: 6px;
+}
+
+.sidebar-pane headerbar:backdrop {
+    background-color: rgba(240, 240, 243, 0.95);
+    background-image: none;
+}
+
+.content-pane headerbar {
+    border-radius: 0 14px 0 0;
+}
+
+/* Borderless toolbar buttons at rest; low-key 7px rounded rect on hover/active (macOS 27, not capsules) */
+headerbar button:not(.minimize):not(.maximize):not(.close) {
+    min-height: 26px;
+    min-width: 26px;
+    padding: 0 7px;
+    border-radius: 7px;
+    margin: 0 1px;
+    background-color: transparent;
+    border: 1px solid transparent;
+    box-shadow: none;
+    transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+headerbar button.image-button:not(.minimize):not(.maximize):not(.close),
+headerbar menubutton > button:not(.minimize):not(.maximize):not(.close) {
+    padding: 0;
+    min-width: 26px;
+    min-height: 26px;
+}
+
+.sidebar-pane headerbar button:not(.minimize):not(.maximize):not(.close),
+.sidebar-pane headerbar menubutton > button:not(.minimize):not(.maximize):not(.close) {
+    min-width: 24px;
+    min-height: 24px;
+    padding: 0;
+    margin: 0;
+}
+
+headerbar button:not(.minimize):not(.maximize):not(.close):hover {
+    background-color: rgba(0, 0, 0, 0.088);
+    border-color: rgba(0, 0, 0, 0.072);
+}
+
+headerbar button:not(.minimize):not(.maximize):not(.close):checked,
+headerbar button:not(.minimize):not(.maximize):not(.close):active {
+    background-color: rgba(0, 0, 0, 0.128);
+    border-color: rgba(0, 0, 0, 0.108);
+}
+
+/* Linked button groups (< | >, view controls): quiet rounded-rect cluster on the toolbar bar */
+headerbar .linked:not(.nautilus-pathbar) {
+    background-color: rgba(0, 0, 0, 0.048);
+    border: 1px solid rgba(0, 0, 0, 0.081);
+    border-radius: 8px;
+    padding: 1px;
+}
+
+headerbar .linked > button:not(.minimize):not(.maximize):not(.close),
+headerbar .linked > menubutton > button:not(.minimize):not(.maximize):not(.close) {
+    min-height: 24px;
+    min-width: 26px;
+    margin: 0;
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+    border-radius: 6px;
+}
+
+headerbar .linked > button:not(.minimize):not(.maximize):not(.close):hover,
+headerbar .linked > menubutton > button:not(.minimize):not(.maximize):not(.close):hover {
+    background-color: rgba(0, 0, 0, 0.096);
+    border: none;
+}
+
+headerbar .linked > button:not(.minimize):not(.maximize):not(.close):checked,
+headerbar .linked > menubutton > button:not(.minimize):not(.maximize):not(.close):checked {
+    background-color: rgba(0, 0, 0, 0.128);
+    border: none;
+}
+
+/* macOS System Settings unified Segmented Control for ViewSwitcher (e.g., General | Power Saving) */
+headerbar viewswitcher {
+    background-color: rgba(0, 0, 0, 0.048);
+    border: 1px solid rgba(0, 0, 0, 0.081);
+    border-radius: 8px;
+    padding: 2px;
+    min-height: 26px;
+}
+
+headerbar viewswitcher button {
+    min-height: 22px;
+    padding: 0 11px;
+    margin: 0;
+    border-radius: 6px;
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+    font-size: 12px;
+    font-weight: 500;
+}
+
+headerbar viewswitcher button:hover {
+    background-color: rgba(0, 0, 0, 0.064);
+    border: none;
+}
+
+headerbar viewswitcher button:checked {
+    background-color: rgba(255, 255, 255, 0.92);
+    border: none;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
+}
+
+/* Nautilus 50 toolbar */
+window.nautilus-window headerbar .nautilus-pathbar {
+    min-height: 26px;
+    border-radius: 9999px;
+    padding: 0 3px;
+    background: rgba(0, 0, 0, 0.06);
+    border: 1px solid rgba(0, 0, 0, 0.108);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+window.nautilus-window headerbar .nautilus-pathbar .linked,
+window.nautilus-window headerbar .nautilus-pathbar scrolledwindow,
+window.nautilus-window headerbar .nautilus-pathbar viewport {
+    background: none;
+    border: none;
+    box-shadow: none;
+    padding: 0;
+    margin: 0;
+}
+
+window.nautilus-window headerbar .nautilus-pathbar button {
+    min-height: 24px;
+    min-width: 0;
+    margin: 0;
+    padding: 0 6px;
+    background: none;
+    border: 1px solid transparent;
+    box-shadow: none;
+    border-radius: 9999px;
+    font-size: 12px;
+}
+
+window.nautilus-window headerbar .nautilus-pathbar button:hover,
+window.nautilus-window headerbar .nautilus-pathbar menubutton > button:checked {
+    background: rgba(0, 0, 0, 0.072);
+}
+
+window.nautilus-window headerbar .nautilus-pathbar button.current-dir,
+window.nautilus-window headerbar .nautilus-pathbar button.current-dir:hover,
+window.nautilus-window headerbar .nautilus-pathbar button.current-dir:active {
+    background: none;
+    border-color: transparent;
+    box-shadow: none;
+    font-weight: 600;
+}
+
+window.nautilus-window headerbar .nautilus-pathbar button:focus-visible {
+    outline: 1px solid rgba(113, 176, 255, 0.85);
+    outline-offset: -2px;
+}
+
+window.nautilus-window headerbar .nautilus-pathbar button:drop(active) {
+    border-color: rgba(113, 176, 255, 0.8);
+}
+
+window.nautilus-window .nautilus-network-view statuspage {
+    padding: 16px;
+}
+
+window.nautilus-window .nautilus-network-view statuspage > box {
+    margin: 0;
+}
+
+window.nautilus-window .nautilus-network-view statuspage image {
+    -gtk-icon-size: 76px;
+    margin-bottom: 0;
+}
+
+window.nautilus-window .nautilus-network-view statuspage .title {
+    font-size: 18px;
+    margin-top: 0;
+    margin-bottom: 0;
+}
+
+window.nautilus-window .nautilus-network-view statuspage .description {
+    margin-top: 4px;
+}
+
+window.nautilus-window box.toolbar > entry:first-child,
+window.nautilus-window box.toolbar > entry:first-child + button,
+window.nautilus-window box.toolbar > entry:first-child ~ menubutton > button {
+    min-height: 28px;
+    margin-top: 0;
+    margin-bottom: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+    border-radius: 9999px;
+}
+
+headerbar splitbutton > button,
+headerbar menubutton > button {
+    margin: 0;
+}
+
+/* Toolbar entries: plain entries are 8px rounded rects; search keeps the capsule */
+entry {
+    min-height: 26px;
+    border-radius: 8px;
+    padding: 0 8px;
+    background-color: rgba(0, 0, 0, 0.056);
+    border: 1px solid rgba(0, 0, 0, 0.09);
+}
+
+searchentry {
+    min-height: 26px;
+    border-radius: 9999px;
+    padding: 0 8px;
+    background-color: rgba(0, 0, 0, 0.056);
+    border: 1px solid rgba(0, 0, 0, 0.09);
+}
+
+entry:focus-within,
+searchentry:focus-within {
+    border-color: rgba(26, 169, 255, 0.75);
+    box-shadow: 0 0 0 2px rgba(26, 169, 255, 0.498);
+}
+
+/* macOS System Settings compact switches (36x19px) */
+switch {
+    min-width: 36px;
+    min-height: 19px;
+    border-radius: 9999px;
+    background-color: rgba(0, 0, 0, 0.144);
+}
+
+switch:checked {
+    background-color: #007aff;
+}
+
+switch > slider {
+    border-radius: 9999px;
+    background-color: #ffffff;
+}
+
+/* Sleek macOS-style thin rounded scrollbars */
+scrollbar slider {
+    min-width: 6px;
+    min-height: 6px;
+    border-radius: 9999px;
+    background-color: rgba(0, 0, 0, 0.176);
+}
+
+scrollbar slider:hover {
+    background-color: rgba(0, 0, 0, 0.304);
+}
+
+/* =========================================================================
+ * macOS Frosted Glass Right-Click Context Menus & Popovers + HIG Typography
+ * ========================================================================= */
+
+/* Apple HIG macOS typography hierarchy (follows text-scaling-factor) */
+window.background {
+    letter-spacing: -0.008em;
+}
+
+headerbar .title,
+.title-1, .title-2, .title-3, .title-4 {
+    font-weight: 600;
+    letter-spacing: -0.018em;
+}
+
+navigation-sidebar row,
+placessidebar row {
+    font-size: 1em;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+}
+
+/* High-specificity compact macOS 27 Liquid Glass Popovers & Dropdowns */
+popover.background > contents {
+    min-width: 184px;
+    background-color: rgba(250, 250, 252, 0.74);
+    border-radius: 14px;
+    border: none;
+    box-shadow: none;
+    padding: 5px;
+}
+
+popover.menu > contents {
+    min-width: 184px;
+    background-color: rgba(250, 250, 252, 0.74);
+    border-radius: 14px;
+    border: none;
+    box-shadow: none;
+    padding: 5px;
+}
+
+/* Sub-windows, Libadwaita 1.6+ AdwDialog (floating-sheet / bottom-sheet: Properties, Preferences, About, Alerts) */
+floating-sheet > dimming,
+bottom-sheet > dimming {
+    background-color: transparent;
+}
+
+floating-sheet > sheet,
+bottom-sheet > sheet,
+window.dialog,
+window.messagedialog,
+dialog,
+alertdialog,
+messagedialog,
+sheet > contents,
+dialog > contents,
+alertdialog > contents {
+    background-color: rgba(250, 250, 252, 0.88);
+    background-image: none;
+    border-radius: 14px;
+    border: none;
+    outline: none;
+    box-shadow: none;
+}
+
+window.dialog .dialog-action-area,
+window.messagedialog .dialog-action-area,
+alertdialog .response-area {
+    padding: 8px 14px 12px 14px;
+    border-top: none;
+}
+
+window.dialog .dialog-action-area button,
+window.messagedialog .dialog-action-area button,
+alertdialog .response-area button {
+    background-color: rgba(255, 255, 255, 0.88);
+    background-image: none;
+    color: rgba(29, 29, 31, 0.96);
+    border: 1px solid rgba(0, 0, 0, 0.144);
+    border-radius: 9px;
+    padding: 5px 20px;
+    margin: 2px 4px;
+    min-height: 28px;
+    font-weight: 500;
+    box-shadow: none;
+}
+
+window.dialog .dialog-action-area button:hover,
+window.messagedialog .dialog-action-area button:hover,
+alertdialog .response-area button:hover {
+    background-color: rgba(0, 0, 0, 0.07);
+}
+
+window.dialog .dialog-action-area button.suggested-action,
+window.dialog .dialog-action-area button.default,
+window.messagedialog .dialog-action-area button.suggested-action,
+window.messagedialog .dialog-action-area button.default,
+alertdialog .response-area button.suggested {
+    background-color: #0a84ff;
+    border-color: rgba(0, 0, 0, 0.198);
+    color: #ffffff;
+    font-weight: 600;
+}
+
+window.messagedialog .dialog-vbox,
+window.dialog .dialog-vbox {
+    padding: 8px 10px 6px 10px;
+}
+
+floating-sheet > sheet headerbar,
+bottom-sheet > sheet headerbar,
+dialog-host headerbar {
+    min-height: 36px;
+    background-color: transparent;
+    box-shadow: none;
+    padding-left: 8px;
+    padding-right: 8px;
+}
+
+floating-sheet > sheet headerbar:backdrop,
+bottom-sheet > sheet headerbar:backdrop {
+    background-color: transparent;
+}
+
+floating-sheet > sheet preferencespage > scrolledwindow > viewport > clamp > box {
+    margin: 4px 12px 12px 12px;
+    border-spacing: 8px;
+}
+
+floating-sheet > sheet list.boxed-list > row {
+    min-height: 30px;
+    padding: 2px 10px;
+}
+
+floating-sheet > sheet button.circular {
+    background-color: rgba(255, 255, 255, 0.85);
+    border: 1px solid rgba(0, 0, 0, 0.126);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+}
+
+floating-sheet > sheet button.circular:hover {
+    background-color: rgba(255, 255, 255, 0.97);
+}
+
+popover.menu > contents box,
+popover.menu > contents scrolledwindow > viewport > box {
+    border-spacing: 0;
+    margin: 0;
+    padding: 0;
+}
+
+popover.background > arrow {
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+}
+
+popover.menu modelbutton,
+popover.menu modelbutton.flat,
+popover.menu > contents modelbutton,
+popover.menu > contents button.flat {
+    border-radius: 8px;
+    min-height: 24px;
+    padding: 2px 9px;
+    margin: 0;
+    font-size: 13px;
+    font-weight: 400;
+    letter-spacing: -0.008em;
+    color: rgba(29, 29, 31, 0.96);
+    transition: background-color 120ms ease;
+}
+
+popover.menu modelbutton:hover,
+popover.menu modelbutton:selected,
+popover.menu > contents modelbutton:hover,
+popover.menu > contents button.flat:hover {
+    background-color: rgba(10, 132, 255, 0.92);
+    color: #ffffff;
+}
+
+popover.menu separator,
+popover.menu > contents separator {
+    background-color: rgba(0, 0, 0, 0.144);
+    min-height: 1px;
+    margin: 3px 8px;
+}
+
+/* =========================================================================
+ * macOS Terminal.app Chrome Polish for Ptyxis 50.1
+ * ========================================================================= */
+window.org-gnome-Ptyxis headerbar,
+ptyxis-window headerbar {
+    min-height: 36px;
+    background-color: rgba(246, 246, 248, 0.96);
+    box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.12);
+}
+
+window.org-gnome-Ptyxis tabbar,
+ptyxis-window tabbar {
+    background-color: transparent;
+    box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.07);
+}
+
+window.org-gnome-Ptyxis tabbar tab,
+ptyxis-window tabbar tab {
+    border-radius: 7px;
+    margin: 3px 2px;
+    min-height: 24px;
+    font-size: 11.5px;
+    background-color: transparent;
+}
+
+window.org-gnome-Ptyxis tabbar tab:selected,
+ptyxis-window tabbar tab:selected {
+    background-color: rgba(0, 0, 0, 0.088);
+    color: #1d1d1f;
+}
+
+popover.background > contents, popover.menu > contents,
+floating-sheet > sheet, bottom-sheet > sheet, window.dialog, window.messagedialog {
+    background-image: none;
+    border: 1px solid rgba(255,255,255,0.16);
+    text-shadow: none;
+}
+floating-sheet > sheet, bottom-sheet > sheet {
+    border-radius: 14px;
+}
+sheet > contents, dialog > contents, alertdialog > contents {
+    border: none;
+    box-shadow: none;
+}
+window.dialog, window.messagedialog { border: none; border-radius: 14px; }
+
+
+/* macOS 27 frosted glass for Files (Nautilus 50): edge-to-edge tinted sidebar, colourful icons, zero double-corner rim (Shell clips at 14px) */
+window.nautilus-window.background,
+window.nautilus-window.background.csd {
+    --window-radius: 0px;
+    --window-bg-color: transparent;
+    --window-fg-color: rgba(29, 29, 31, 0.92);
+    --view-bg-color: rgba(248, 248, 250, 0.88);
+    --view-fg-color: rgba(29, 29, 31, 0.92);
+    --sidebar-bg-color: rgba(233, 235, 239, 0.88);
+    --sidebar-fg-color: rgba(29, 29, 31, 0.92);
+    --sidebar-backdrop-color: #ececf0;
+    --sidebar-shade-color: rgba(0, 0, 0, 0.18);
+    --sidebar-border-color: rgba(0, 0, 0, 0.10);
+    --secondary-sidebar-bg-color: rgba(233, 235, 239, 0.92);
+    --secondary-sidebar-fg-color: rgba(29, 29, 31, 0.92);
+    --secondary-sidebar-backdrop-color: #e8e8ec;
+    --headerbar-bg-color: rgba(246, 246, 248, 0.9);
+    --headerbar-fg-color: rgba(29, 29, 31, 0.94);
+    --headerbar-backdrop-color: #f0f0f3;
+    --headerbar-shade-color: rgba(0, 0, 0, 0.14);
+    --card-bg-color: rgba(255, 255, 255, 0.72);
+    --card-fg-color: rgba(29, 29, 31, 0.92);
+    --dialog-bg-color: rgba(250, 250, 252, 0.97);
+    --dialog-fg-color: rgba(29, 29, 31, 0.94);
+    --popover-bg-color: rgba(250, 250, 252, 0.84);
+    --popover-fg-color: rgba(29, 29, 31, 0.94);
+    background-color: transparent;
+    border: none;
+    border-radius: 0px;
+    outline: none;
+    outline-width: 0;
+    box-shadow: 0 0 0 14px transparent;
+    color: rgba(29, 29, 31, 0.90);
+    transition: background-color 180ms ease;
+}
+window.nautilus-window.background:backdrop,
+window.nautilus-window.background.csd:backdrop {
+    --window-radius: 0px;
+    --window-bg-color: #f5f5f7;
+    --view-bg-color: #f5f5f7;
+    --sidebar-bg-color: #ececf0;
+    --sidebar-backdrop-color: #ececf0;
+    --headerbar-bg-color: #f0f0f3;
+    --headerbar-backdrop-color: #f0f0f3;
+    background-color: #f5f5f7;
+    border-radius: 0px;
+    outline: none;
+    outline-width: 0;
+    box-shadow: 0 0 0 14px transparent;
+}
+window.nautilus-window.maximized,
+window.nautilus-window.fullscreen,
+window.nautilus-window.maximized:backdrop,
+window.nautilus-window.fullscreen:backdrop {
+    --window-radius: 0px;
+    border-radius: 0px;
+    outline: none;
+    box-shadow: none;
+}
+window.nautilus-window overlay-split-view,
+window.nautilus-window navigation-split-view,
+window.nautilus-window .sidebar-pane toolbarview,
+window.nautilus-window .sidebar-pane toolbarview > .top-bar,
+window.nautilus-window .sidebar-pane toolbarview > .top-bar.raised,
+window.nautilus-window .sidebar-pane navigation-view,
+window.nautilus-window .sidebar-pane navigation-page,
+window.nautilus-window .sidebar-pane navigation-sidebar,
+window.nautilus-window .sidebar-pane placessidebar,
+window.nautilus-window .sidebar-pane list.navigation-sidebar,
+window.nautilus-window .sidebar-pane list,
+window.nautilus-window .sidebar-pane .view,
+window.nautilus-window .sidebar-pane scrolledwindow,
+window.nautilus-window .sidebar-pane viewport {
+    background-color: transparent;
+    background-image: none;
+    box-shadow: none;
+}
+window.nautilus-window .sidebar-pane,
+window.nautilus-window overlay-split-view > .sidebar-pane {
+    margin: 0;
+    border-radius: 0;
+    background-color: rgba(233, 235, 239, 0.88);
+    box-shadow: inset -1px 0 0 rgba(0, 0, 0, 0.12);
+    transition: background-color 180ms ease;
+}
+window.nautilus-window .sidebar-pane:backdrop,
+window.nautilus-window overlay-split-view > .sidebar-pane:backdrop {
+    background-color: #ececf0;
+}
+window.nautilus-window overlay-split-view.collapsed > .sidebar-pane {
+    background-color: rgba(248, 248, 250, 0.97);
+}
+window.nautilus-window overlay-split-view.collapsed > .sidebar-pane:backdrop {
+    background-color: #ececf0;
+}
+window.nautilus-window .content-pane,
+window.nautilus-window overlay-split-view > .content-pane {
+    background-color: rgba(248, 248, 250, 0.88);
+    transition: background-color 180ms ease;
+}
+window.nautilus-window .content-pane:backdrop,
+window.nautilus-window overlay-split-view > .content-pane:backdrop {
+    background-color: #f5f5f7;
+}
+window.nautilus-window .content-pane .view,
+window.nautilus-window .content-pane scrolledwindow,
+window.nautilus-window .content-pane viewport,
+window.nautilus-window .content-pane stack,
+window.nautilus-window .content-pane navigation-view,
+window.nautilus-window .content-pane navigation-page,
+window.nautilus-window .content-pane toolbarview,
+window.nautilus-window .content-pane toolbarview > .top-bar.raised {
+    background-color: transparent;
+}
+window.nautilus-window headerbar {
+    background-color: rgba(246, 246, 248, 0.92);
+    background-image: none;
+    transition: background-color 180ms ease;
+}
+window.nautilus-window headerbar:backdrop {
+    background-color: #f0f0f3;
+}
+window.nautilus-window .sidebar-pane headerbar {
+    background-color: rgba(246, 246, 248, 0.96);
+}
+window.nautilus-window .sidebar-pane headerbar:backdrop {
+    background-color: #f0f0f3;
+}
+window.nautilus-window sheet headerbar {
+    background-color: transparent;
+}
+window.nautilus-window .sidebar-pane label,
+window.nautilus-window .view label,
+window.nautilus-window .view .caption {
+    color: #1d1d1f;
+}
+/* Never let `.sidebar-pane image` override traffic-light symbol hiding! */
+window.nautilus-window .sidebar-pane headerbar windowcontrols > button > image,
+window.nautilus-window headerbar windowcontrols > button > image {
+    color: transparent;
+}
+window.nautilus-window .sidebar-pane headerbar windowcontrols:hover > button > image,
+window.nautilus-window .sidebar-pane headerbar windowcontrols > button:hover > image,
+window.nautilus-window headerbar windowcontrols:hover > button > image,
+window.nautilus-window headerbar windowcontrols > button:hover > image {
+    color: rgba(0, 0, 0, 0.68);
+}
+window.nautilus-window .sidebar-pane headerbar windowcontrols:backdrop > button > image,
+window.nautilus-window headerbar windowcontrols:backdrop > button > image {
+    color: transparent;
+}
+window.nautilus-window popover.background:not(.menu) > contents {
+    min-width: 184px;
+    background-color: rgba(250, 250, 252, 0.97);
+    background-image: none;
+    border-radius: 12px;
+    border: 1px solid rgba(0, 0, 0, 0.162);
+    text-shadow: none;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.24), 0 12px 30px rgba(0, 0, 0, 0.23);
+    padding: 5px;
+}
+window.nautilus-window popover.menu > contents {
+    min-width: 196px;
+    background-color: rgba(250, 250, 252, 0.97);
+    background-image: none;
+    border-radius: 12px;
+    border: 1px solid rgba(0, 0, 0, 0.144);
+    text-shadow: none;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.23), 0 12px 28px rgba(0, 0, 0, 0.21);
+    padding: 5px;
+}
+window.nautilus-window floating-sheet > dimming,
+window.nautilus-window bottom-sheet > dimming {
+    background-color: rgba(0, 0, 0, 0.34);
+}
+window.nautilus-window floating-sheet > sheet,
+window.nautilus-window bottom-sheet > sheet,
+window.nautilus-window window.dialog,
+window.nautilus-window window.messagedialog,
+window.nautilus-window dialog,
+window.nautilus-window alertdialog,
+window.nautilus-window messagedialog,
+window.nautilus-window sheet > contents,
+window.nautilus-window dialog > contents,
+window.nautilus-window alertdialog > contents {
+    background-color: rgba(250, 250, 252, 0.97);
+    border-radius: 14px;
+    border: 1px solid rgba(0, 0, 0, 0.144);
+    outline: none;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 0 0 1px rgba(0, 0, 0, 0.24), 0 16px 40px rgba(0, 0, 0, 0.24);
+}
+
+/* Native GTK4 frame colors sampled by Chromium when switching focus. */
+headerbar.titlebar, .titlebar.default-decoration, window.background.chromium headerbar,
+headerbar:backdrop:not(.flat) {
+    background-color: #ececec;
+    background-image: none;
+}
+
+/* Native macOS 27 layered frosted glass across all GTK4 / Libadwaita apps (Settings, Ptyxis, TextEditor, FileChooser, etc.) */
+window.background.csd:not(.nautilus-window):not(.cc-window):not(.chromium):not(.popup):not(.tooltip) {
+    --window-radius: 0px;
+    --window-bg-color: rgba(248, 248, 250, 0.96);
+    --window-fg-color: rgba(29, 29, 31, 0.92);
+    --view-bg-color: rgba(248, 248, 250, 0.96);
+    --view-fg-color: rgba(29, 29, 31, 0.92);
+    --sidebar-bg-color: rgba(233, 235, 239, 0.82);
+    --sidebar-fg-color: rgba(29, 29, 31, 0.92);
+    --sidebar-backdrop-color: #ececf0;
+    --sidebar-shade-color: rgba(0, 0, 0, 0.18);
+    --sidebar-border-color: rgba(0, 0, 0, 0.10);
+    --secondary-sidebar-bg-color: rgba(233, 235, 239, 0.86);
+    --secondary-sidebar-fg-color: rgba(29, 29, 31, 0.92);
+    --secondary-sidebar-backdrop-color: #e8e8ec;
+    --headerbar-bg-color: rgba(246, 246, 248, 0.9);
+    --headerbar-fg-color: rgba(29, 29, 31, 0.94);
+    --headerbar-backdrop-color: #f0f0f3;
+    --headerbar-shade-color: rgba(0, 0, 0, 0.14);
+    --card-bg-color: rgba(255, 255, 255, 0.72);
+    --card-fg-color: rgba(29, 29, 31, 0.92);
+    --dialog-bg-color: rgba(250, 250, 252, 0.97);
+    --dialog-fg-color: rgba(29, 29, 31, 0.94);
+    --popover-bg-color: rgba(250, 250, 252, 0.78);
+    --popover-fg-color: rgba(29, 29, 31, 0.94);
+    background-color: rgba(248, 248, 250, 0.96);
+    border: none;
+    border-radius: 0px;
+    outline: none;
+    outline-width: 0;
+    box-shadow: 0 0 0 14px transparent;
+    color: rgba(29, 29, 31, 0.92);
+    transition: background-color 180ms ease;
+}
+window.background.csd:not(.nautilus-window):not(.cc-window):not(.chromium):not(.popup):not(.tooltip):backdrop {
+    --window-radius: 0px;
+    --window-bg-color: #f5f5f7;
+    --view-bg-color: #f5f5f7;
+    --sidebar-bg-color: #ececf0;
+    --sidebar-backdrop-color: #ececf0;
+    --headerbar-bg-color: #f0f0f3;
+    --headerbar-backdrop-color: #f0f0f3;
+    background-color: #f5f5f7;
+    border-radius: 0px;
+    outline: none;
+    outline-width: 0;
+    box-shadow: 0 0 0 14px transparent;
+}
+window.background.csd:not(.chromium):not(.popup):not(.tooltip).maximized,
+window.background.csd:not(.chromium):not(.popup):not(.tooltip).fullscreen,
+window.background.csd:not(.chromium):not(.popup):not(.tooltip).maximized:backdrop,
+window.background.csd:not(.chromium):not(.popup):not(.tooltip).fullscreen:backdrop {
+    --window-radius: 0px;
+    border-radius: 0px;
+    outline: none;
+    box-shadow: none;
+}
+
+/* Split-view native apps (GNOME Settings): transparent window root + guaranteed dark ink on light glass! */
+window.cc-window.background.csd {
+    --window-radius: 0px;
+    --window-bg-color: transparent;
+    --window-fg-color: rgba(29, 29, 31, 0.92);
+    --view-bg-color: rgba(248, 248, 250, 0.97);
+    --view-fg-color: rgba(29, 29, 31, 0.92);
+    --sidebar-bg-color: rgba(233, 235, 239, 0.76);
+    --sidebar-fg-color: rgba(29, 29, 31, 0.92);
+    --sidebar-backdrop-color: #ececf0;
+    --sidebar-shade-color: rgba(0, 0, 0, 0.18);
+    --sidebar-border-color: rgba(0, 0, 0, 0.10);
+    --secondary-sidebar-bg-color: rgba(233, 235, 239, 0.8);
+    --secondary-sidebar-fg-color: rgba(29, 29, 31, 0.92);
+    --secondary-sidebar-backdrop-color: #e8e8ec;
+    --headerbar-bg-color: rgba(246, 246, 248, 0.92);
+    --headerbar-fg-color: rgba(29, 29, 31, 0.94);
+    --headerbar-backdrop-color: #f0f0f3;
+    --headerbar-shade-color: rgba(0, 0, 0, 0.14);
+    --card-bg-color: rgba(255, 255, 255, 0.72);
+    --card-fg-color: rgba(29, 29, 31, 0.92);
+    --dialog-bg-color: rgba(250, 250, 252, 0.97);
+    --dialog-fg-color: rgba(29, 29, 31, 0.94);
+    --popover-bg-color: rgba(250, 250, 252, 0.84);
+    --popover-fg-color: rgba(29, 29, 31, 0.94);
+    background-color: transparent;
+    border: none;
+    border-radius: 0px;
+    outline: none;
+    outline-width: 0;
+    box-shadow: 0 0 0 14px transparent;
+    color: rgba(29, 29, 31, 0.92);
+    transition: background-color 180ms ease;
+}
+window.cc-window.background.csd:backdrop {
+    --window-radius: 0px;
+    --window-bg-color: #f5f5f7;
+    --view-bg-color: #f5f5f7;
+    --sidebar-bg-color: #ececf0;
+    --sidebar-backdrop-color: #ececf0;
+    --headerbar-bg-color: #f0f0f3;
+    --headerbar-backdrop-color: #f0f0f3;
+    background-color: #f5f5f7;
+    border-radius: 0px;
+    outline: none;
+    outline-width: 0;
+    box-shadow: 0 0 0 14px transparent;
+}
+window.cc-window.background.csd .content-pane,
+window.cc-window.background.csd navigation-split-view > .content-pane,
+window.cc-window.background.csd overlay-split-view > .content-pane {
+    background-color: rgba(248, 248, 250, 0.96);
+    transition: background-color 180ms ease;
+}
+window.cc-window.background.csd .content-pane:backdrop,
+window.cc-window.background.csd navigation-split-view > .content-pane:backdrop,
+window.cc-window.background.csd overlay-split-view > .content-pane:backdrop {
+    background-color: #f5f5f7;
+}
+window.cc-window.background.csd .content-pane .view,
+window.cc-window.background.csd .content-pane scrolledwindow,
+window.cc-window.background.csd .content-pane viewport,
+window.cc-window.background.csd .content-pane stack,
+window.cc-window.background.csd .content-pane navigation-view,
+window.cc-window.background.csd .content-pane navigation-page,
+window.cc-window.background.csd .content-pane toolbarview,
+window.cc-window.background.csd .content-pane toolbarview > .top-bar.raised,
+window.cc-window.background.csd .content-pane preferencespage {
+    background-color: transparent;
+}
+
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) .sidebar-pane,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) .sidebar {
+    background-color: rgba(233, 235, 239, 0.87);
+    color: rgba(29, 29, 31, 0.92);
+    box-shadow: inset -1px 0 0 rgba(0, 0, 0, 0.10);
+    transition: background-color 180ms ease;
+}
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) .sidebar-pane:backdrop,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) .sidebar:backdrop {
+    background-color: #ececf0;
+}
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) overlay-split-view.collapsed > .sidebar-pane,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) navigation-split-view.collapsed > .sidebar-pane {
+    background-color: rgba(233, 235, 239, 0.97);
+}
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) overlay-split-view.collapsed > .sidebar-pane:backdrop,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) navigation-split-view.collapsed > .sidebar-pane:backdrop {
+    background-color: #ececf0;
+}
+
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) .sidebar-pane navigation-view,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) .sidebar-pane navigation-page,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) .sidebar-pane navigation-sidebar,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) .sidebar-pane list.navigation-sidebar,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) .sidebar-pane list,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) .sidebar-pane .view,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) .sidebar-pane placessidebar,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) .sidebar-pane scrolledwindow,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) .sidebar-pane viewport,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) .sidebar-pane toolbarview,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) .sidebar-pane toolbarview > .top-bar,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) .sidebar-pane toolbarview > .top-bar.raised,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) .sidebar-pane searchbar > revealer > box,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) placessidebar list {
+    background-color: transparent;
+    background-image: none;
+    box-shadow: none;
+}
+
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) headerbar {
+    background-image: none;
+    background-color: rgba(246, 246, 248, 0.92);
+    color: rgba(29, 29, 31, 0.92);
+    transition: background-color 180ms ease;
+}
+
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) headerbar:backdrop {
+    background-color: #f0f0f3;
+}
+
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) .sidebar-pane headerbar,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) .sidebar headerbar {
+    background-color: rgba(246, 246, 248, 0.96);
+}
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) .sidebar-pane headerbar:backdrop,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) .sidebar headerbar:backdrop {
+    background-color: #f0f0f3;
+}
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) sheet headerbar,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) sheet headerbar:backdrop {
+    background-color: transparent;
+}
+
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) popover.background > contents,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) popover.menu > contents,
+dropdown popover > contents,
+combobox popover > contents {
+    background-image: none;
+    background-color: rgba(250, 250, 252, 0.97);
+    color: rgba(29, 29, 31, 0.96);
+    border-radius: 12px;
+    border: 1px solid rgba(0, 0, 0, 0.162);
+    text-shadow: none;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.24), 0 12px 30px rgba(0, 0, 0, 0.23);
+}
+
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) floating-sheet > dimming,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) bottom-sheet > dimming {
+    background-color: rgba(0, 0, 0, 0.34);
+}
+
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) floating-sheet > sheet,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) bottom-sheet > sheet {
+    background-color: rgba(250, 250, 252, 0.97);
+    border-radius: 14px;
+    border: 1px solid rgba(0, 0, 0, 0.144);
+    text-shadow: none;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 0 0 1px rgba(0, 0, 0, 0.24), 0 16px 40px rgba(0, 0, 0, 0.24);
+}
+
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) sheet > contents,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) sheet dialog,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) sheet alertdialog {
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+}
+
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip).dialog,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip).messagedialog,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip).filechooser {
+    background-color: rgba(250, 250, 252, 0.97);
+    border-radius: 14px;
+    border: 1px solid rgba(0, 0, 0, 0.144);
+    text-shadow: none;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 0 0 1px rgba(0, 0, 0, 0.24);
+}
+
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip).dialog headerbar,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip).messagedialog headerbar {
+    background-color: transparent;
+}
+
+
+window.nautilus-window headerbar .nautilus-pathbar button {
+    font-size: 12px;
+}
+window.nautilus-window .sidebar-pane row,
+window.nautilus-window .navigation-sidebar row,
+window.nautilus-window placessidebar row {
+    min-height: 26px;
+    font-size: 12px;
+    border-radius: 7px;
+    margin: 0.5px 3px;
+    padding: 0 7px;
+}
+window.nautilus-window .sidebar-pane row:selected {
+    background-color: rgba(0, 122, 255, 0.16);
+}
+window.nautilus-window .content-pane .dim-label,
+window.nautilus-window .content-pane .caption { opacity: 0.86; }
+window.nautilus-window .content-pane label:disabled { opacity: 0.55; }
+
+/* =========================================================================
+ * XDE macOS 27 Upgrade — Edge-to-Edge Sidebar, Unified Toolbar Bar & Clean Glass Popovers
+ * (Eliminates stacked semi-transparent gray seams; compositor FrostedLiquidGlass owns popup rim)
+ * ========================================================================= */
+.sidebar-pane,
+overlay-split-view > .sidebar-pane,
+leaflet > .sidebar-pane {
+    margin: 0;
+    border-radius: 0;
+    box-shadow: inset -1px 0 0 rgba(0, 0, 0, 0.11);
+}
+
+window.background.csd:not(.chromium):not(.popup):not(.tooltip) scrolledwindow,
+window.background.csd:not(.chromium):not(.popup):not(.tooltip) viewport,
+window.background.csd:not(.chromium):not(.popup):not(.tooltip) toolbarview,
+window.background.csd:not(.chromium):not(.popup):not(.tooltip) toolbarview > .top-bar.raised {
+    background-color: transparent;
+}
+
+headerbar button:not(.close):not(.maximize):not(.minimize),
+headerbar menubutton > button,
+headerbar .linked > button {
+    border-radius: 7px;
+    transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+
+headerbar .linked {
+    border-radius: 8px;
+    background-color: rgba(0, 0, 0, 0.056);
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.085);
+    padding: 2px;
+}
+
+headerbar entry {
+    border-radius: 8px;
+    background-color: rgba(0, 0, 0, 0.064);
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.093);
+}
+
+headerbar searchentry {
+    border-radius: 999px;
+    background-color: rgba(0, 0, 0, 0.064);
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.093);
+}
+
+popover.background > contents,
+popover.menu > contents,
+window.nautilus-window popover.background:not(.menu) > contents,
+window.nautilus-window popover.menu > contents {
+    border-radius: 14px;
+    padding: 5px;
+    background-color: rgba(250, 250, 252, 0.74);
+    border: none;
+    box-shadow: none;
+}
+
+
+/* Light overrides for the shared generated rules (gtk.css.in / files.css.in),
+ * whose backdrop/selection values are tuned for the dark base. */
+window.nautilus-window .sidebar-pane row:selected:backdrop,
+window.cc-window .sidebar-pane row:selected:backdrop,
+window.nautilus-window gridview > child:selected:backdrop,
+window.nautilus-window columnview listview > row:selected:backdrop {
+    background-color: #dcdce0;
+    color: #28282a;
+}
+window.nautilus-window .sidebar-pane row:selected,
+window.cc-window .sidebar-pane row:selected,
+window.nautilus-window gridview > child:selected {
+    color: #1d1d1f;
+}
+window .navigation-sidebar row:selected,
+window placessidebar row:selected {
+    color: #1d1d1f;
+}

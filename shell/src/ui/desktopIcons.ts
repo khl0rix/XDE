@@ -1,6 +1,7 @@
 import { cachedApplicationIcon } from './appIcons.js';
-import { animationsEnabled } from '../core/animationPolicy.js';
-import { settle } from '../compositor/timing.js';
+import { animationsEnabled, getAnimationSoftness } from '../core/animationPolicy.js';
+import { springParamsFor, springSettleMs, springStep } from '../core/springTable.js';
+import { cancelActorMotion, runSpringTimeline } from '../compositor/motion.js';
 import { PointerDrag } from './pointerDrag.js';
 import Clutter from 'gi://Clutter';
 import GdkPixbuf from 'gi://GdkPixbuf';
@@ -24,6 +25,9 @@ interface PushedWin {
     baseTy: number;
     targetTx: number;
     targetTy: number;
+    /** Reveal spring velocity (px/s), carried across direction reversals. */
+    vx: number;
+    vy: number;
     destroyId: number;
     unmanageId: number;
 }
@@ -598,7 +602,11 @@ export class XdeDesktopLayer {
 
     /**
      * Interruptible, reversible per-monitor Reveal Desktop state machine:
-     * - Pushing while restoring smoothly reverses from current live translation!
+     * - RevealDesktop spring (0.50/0.86, Softness-aware) integrated with
+     *   springStep per window, so pushing while restoring (or the reverse)
+     *   continues from the live translation AND velocity — no snap, no
+     *   velocity discontinuity. One timeline on the desktop layer drives
+     *   every pushed window; transform-only, no layout.
      * - Computes push vectors strictly against EACH window's own monitor.
      * - Pauses `live_input` on pushed windows' glass effects to avoid large per-frame FBO churn!
      */
@@ -607,12 +615,89 @@ export class XdeDesktopLayer {
         actor.remove_transition('translation-y');
     }
 
-    private _remainingTime(p: PushedWin, returning: boolean): number {
-        const full = Math.hypot(p.targetTx - p.baseTx, p.targetTy - p.baseTy);
-        const dx = (returning ? p.baseTx : p.targetTx) - p.actor.translation_x;
-        const dy = (returning ? p.baseTy : p.targetTy) - p.actor.translation_y;
-        return Math.round((returning ? 230 : 245) *
-            Math.sqrt(Math.min(1, Math.hypot(dx, dy) / Math.max(1, full))));
+    private _finishReveal(returning: boolean, gen: number): void {
+        if (gen !== this._revealGen)
+            return;
+        if (returning) {
+            if (this._revealState !== 'restoring') return;
+            for (const p of [...this._pushed]) {
+                this._clearPushedSignals(p);
+                if (!isActorAlive(p.actor)) continue;
+                p.actor.translation_x = p.baseTx;
+                p.actor.translation_y = p.baseTy;
+                p.vx = 0;
+                p.vy = 0;
+                this._glass.setLiveInput(p.actor, true);
+            }
+            this._pushed = [];
+            this._setRevealState('idle');
+        } else {
+            if (this._revealState !== 'pushing') return;
+            for (const p of this._pushed) {
+                if (!isActorAlive(p.actor)) continue;
+                p.actor.translation_x = p.targetTx;
+                p.actor.translation_y = p.targetTy;
+                p.vx = 0;
+                p.vy = 0;
+            }
+            this._revealState = 'revealed';
+        }
+    }
+
+    private _runRevealSpring(returning: boolean, gen: number): void {
+        // Take the actors over from any WindowOpen spring / FLIP ease so
+        // two animations never write the same transform at once. Scale and
+        // opacity reset to identity; translation is ours from here on.
+        for (const p of this._pushed) {
+            if (!isActorAlive(p.actor)) continue;
+            cancelActorMotion(p.actor);
+            this._stopRevealMotion(p.actor);
+            p.actor.set({ scale_x: 1.0, scale_y: 1.0, opacity: 255 });
+            p.actor.set_pivot_point(0, 0);
+            if (!returning)
+                this._glass.setLiveInput(p.actor, false);
+        }
+        if (!animationsEnabled() || !isActorAlive(this._layer)) {
+            this._finishReveal(returning, gen);
+            return;
+        }
+        const capMs = Math.round(
+            springSettleMs(springParamsFor('RevealDesktop', getAnimationSoftness())) * 1.6) + 200;
+        let lastElapsed = 0;
+        let finished = false;
+        let handle: { stop(): void } | null = null;
+        const finish = () => {
+            if (finished) return;
+            finished = true;
+            handle?.stop();
+            this._finishReveal(returning, gen);
+        };
+        handle = runSpringTimeline(this._layer, capMs, elapsedMs => {
+            if (finished || gen !== this._revealGen)
+                return;
+            const dt = Math.max(1, Math.min(100, elapsedMs - lastElapsed));
+            lastElapsed = elapsedMs;
+            const params = springParamsFor('RevealDesktop', getAnimationSoftness());
+            let settled = true;
+            for (const p of this._pushed) {
+                if (!isActorAlive(p.actor)) continue;
+                const goalX = returning ? p.baseTx : p.targetTx;
+                const goalY = returning ? p.baseTy : p.targetTy;
+                const sx = springStep(
+                    { x: p.actor.translation_x, v: p.vx }, goalX, params, dt);
+                const sy = springStep(
+                    { x: p.actor.translation_y, v: p.vy }, goalY, params, dt);
+                p.vx = sx.v;
+                p.vy = sy.v;
+                p.actor.translation_x = sx.x;
+                p.actor.translation_y = sy.x;
+                if (Math.hypot(goalX - sx.x, goalY - sy.x) > 0.6 ||
+                    Math.hypot(sx.v, sy.v) > 8)
+                    settled = false;
+            }
+            if (settled)
+                finish();
+        }, finish);
     }
 
     public _toggleRevealDesktop(): void {
@@ -628,29 +713,14 @@ export class XdeDesktopLayer {
             (w: any) => !w.minimized && !w.is_skip_taskbar?.() && w.get_compositor_private?.(),
         );
 
-        // If reversing mid-restore, reuse existing tracked pushed list
+        // If reversing mid-restore, reuse the tracked pushed list; the
+        // spring velocities in each rec carry over, so windows swing back
+        // out without a velocity snap.
         if (this._revealState === 'restoring' && this._pushed.length > 0) {
             const gen = ++this._revealGen;
             this._setRevealState('pushing');
             this._connectEscKey();
-            let pending = 0;
-            for (const p of this._pushed) {
-                if (!isActorAlive(p.actor)) continue;
-                pending++;
-                this._glass.setLiveInput(p.actor, false);
-                this._stopRevealMotion(p.actor);
-                p.actor.ease({
-                    translation_x: p.targetTx,
-                    translation_y: p.targetTy,
-                    duration: this._remainingTime(p, false),
-                    mode: settle,
-                    onStopped: () => {
-                        if (--pending <= 0 && gen === this._revealGen && this._revealState === 'pushing')
-                            this._revealState = 'revealed';
-                    },
-                });
-            }
-            if (pending === 0) this._setRevealState('idle');
+            this._runRevealSpring(false, gen);
             return;
         }
 
@@ -693,6 +763,8 @@ export class XdeDesktopLayer {
                 baseTy: actor.translation_y,
                 targetTx,
                 targetTy,
+                vx: 0,
+                vy: 0,
                 destroyId: 0,
                 unmanageId: 0,
             };
@@ -701,6 +773,7 @@ export class XdeDesktopLayer {
                 const idx = this._pushed.indexOf(rec);
                 if (idx >= 0) this._pushed.splice(idx, 1);
                 if (this._pushed.length === 0 && this._revealState !== 'idle') {
+                    cancelActorMotion(this._layer);
                     this._setRevealState('idle');
                     this._disconnectEscKey();
                 }
@@ -708,27 +781,14 @@ export class XdeDesktopLayer {
             try { rec.destroyId = actor.connect('destroy', detachRec); } catch { /* ignore */ }
             try { rec.unmanageId = win.connect('unmanaged', detachRec); } catch { /* ignore */ }
             this._pushed.push(rec);
-
-            // Pause live glass backdrop re-blits during push-away to prevent per-frame FBO churn!
-            this._glass.setLiveInput(actor, false);
-
             pending++;
-            this._stopRevealMotion(actor);
-            actor.ease({
-                translation_x: targetTx,
-                translation_y: targetTy,
-                duration: 245,
-                mode: settle,
-                onStopped: () => {
-                    if (--pending <= 0 && gen === this._revealGen && this._revealState === 'pushing')
-                        this._revealState = 'revealed';
-                },
-            });
         }
         if (pending === 0) {
             this._setRevealState('idle');
             this._disconnectEscKey();
+            return;
         }
+        this._runRevealSpring(false, gen);
     }
 
     public _restoreWindows(animate: boolean): void {
@@ -739,6 +799,7 @@ export class XdeDesktopLayer {
         this._disconnectEscKey();
 
         if (!animate || !animationsEnabled()) {
+            cancelActorMotion(this._layer);
             this._setRevealState('idle');
             for (const p of [...this._pushed]) {
                 this._clearPushedSignals(p);
@@ -747,6 +808,8 @@ export class XdeDesktopLayer {
                     this._stopRevealMotion(p.actor);
                     p.actor.translation_x = p.baseTx;
                     p.actor.translation_y = p.baseTy;
+                    p.vx = 0;
+                    p.vy = 0;
                     this._glass.setLiveInput(p.actor, true);
                 } catch { /* ignore */ }
             }
@@ -755,36 +818,12 @@ export class XdeDesktopLayer {
         }
 
         this._revealState = 'restoring';
-        let pending = 0;
-        for (const p of [...this._pushed]) {
-            if (!isActorAlive(p.actor)) continue;
-            pending++;
-            this._stopRevealMotion(p.actor);
-            p.actor.ease({
-                translation_x: p.baseTx,
-                translation_y: p.baseTy,
-                duration: this._remainingTime(p, true),
-                mode: settle,
-                onComplete: () => {
-                    if (gen !== this._revealGen || this._revealState !== 'restoring')
-                        return;
-                    this._clearPushedSignals(p);
-                    if (isActorAlive(p.actor)) {
-                        p.actor.translation_x = p.baseTx;
-                        p.actor.translation_y = p.baseTy;
-                        this._glass.setLiveInput(p.actor, true);
-                    }
-                    if (--pending <= 0) {
-                        this._pushed = [];
-                        this._setRevealState('idle');
-                    }
-                },
-            });
-        }
-        if (pending === 0) {
+        if (!this._pushed.some(p => isActorAlive(p.actor))) {
             this._pushed = [];
             this._setRevealState('idle');
+            return;
         }
+        this._runRevealSpring(true, gen);
     }
 
     private _openFileContextMenu(x: number, y: number, file: any, uri: string): void {

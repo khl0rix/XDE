@@ -61,6 +61,7 @@ enum IconStyle {
     Default,
     Dark,
     Clear,
+    Tinted,
 }
 
 impl IconStyle {
@@ -68,6 +69,7 @@ impl IconStyle {
         match s.to_ascii_lowercase().as_str() {
             "dark" => Self::Dark,
             "clear" => Self::Clear,
+            "tinted" => Self::Tinted,
             _ => Self::Default,
         }
     }
@@ -76,8 +78,60 @@ impl IconStyle {
             Self::Default => "default",
             Self::Dark => "dark",
             Self::Clear => "clear",
+            Self::Tinted => "tinted",
         }
     }
+}
+
+/// Tinted-style colour (linear-ish sRGB 0..1), set once from `--tint-color`
+/// before any rendering. Defaults to the XDE accent blue (#0a74df, matching
+/// themes/metrics.json) when the caller passes nothing usable.
+static TINT_COLOR: OnceLock<[f32; 3]> = OnceLock::new();
+
+fn tint_color() -> [f32; 3] {
+    *TINT_COLOR.get_or_init(|| [0x0a as f32 / 255.0, 0x74 as f32 / 255.0, 0xdf as f32 / 255.0])
+}
+
+/// Accepts `#rgb`, `#rrggbb`, a GNOME accent-colour name (what
+/// `org.gnome.desktop.interface accent-color` reports) or a macOS tint name.
+fn parse_tint_color(raw: &str) -> Option<[f32; 3]> {
+    let named = match raw.trim().to_ascii_lowercase().as_str() {
+        "blue" => Some(0x3584e4),
+        "teal" => Some(0x2190a4),
+        "green" => Some(0x3a944a),
+        "yellow" => Some(0xc88800),
+        "orange" => Some(0xed5b00),
+        "red" => Some(0xe62d42),
+        "pink" => Some(0xd56199),
+        "purple" | "indigo" => Some(0x9141ac),
+        "slate" | "gray" | "grey" => Some(0x6f8396),
+        "mint" => Some(0x00c7be),
+        "cyan" => Some(0x64d2ff),
+        "brown" => Some(0xa2845e),
+        _ => None,
+    };
+    let hex = match named {
+        Some(v) => v,
+        None => {
+            let digits = raw.trim().strip_prefix('#')?;
+            let expanded;
+            let digits = if digits.len() == 3 {
+                expanded = digits.chars().flat_map(|c| [c, c]).collect::<String>();
+                &expanded
+            } else {
+                digits
+            };
+            if digits.len() != 6 {
+                return None;
+            }
+            u32::from_str_radix(digits, 16).ok()?
+        }
+    };
+    Some([
+        ((hex >> 16) & 0xff) as f32 / 255.0,
+        ((hex >> 8) & 0xff) as f32 / 255.0,
+        (hex & 0xff) as f32 / 255.0,
+    ])
 }
 
 #[derive(Parser, Debug)]
@@ -94,9 +148,14 @@ struct Cli {
     #[arg(long)]
     sources: Option<PathBuf>,
 
-    /// Icon finish style: default | dark | clear
+    /// Icon finish style: default | dark | clear | tinted
     #[arg(long, default_value = "default")]
     style: String,
+
+    /// Tinted-style colour: #rrggbb or an accent name (blue, teal, …).
+    /// Empty/unparseable falls back to the XDE accent blue.
+    #[arg(long, default_value = "")]
+    tint_color: String,
 
     /// Force re-rendering all icons even if hashes match
     #[arg(long)]
@@ -358,6 +417,35 @@ fn apply_liquid_glass_optics(src: &RgbaImage, style: IconStyle) -> RgbaImage {
                 gf = mono * 0.97 + gf * 0.03;
                 bf = (mono * 1.03 + bf * 0.04).min(1.0);
             }
+            IconStyle::Tinted => {
+                // macOS tinted icons: one hue, luminance carried by a
+                // three-stop duotone (dark tint -> vivid tint -> pale tint)
+                // so glyph/background polarity and highlight layers survive
+                // on a flattened source icon. The vivid stop is normalised
+                // to full strength so pale accents still read as colour.
+                let tint = tint_color();
+                let peak = tint[0].max(tint[1]).max(tint[2]).max(0.05);
+                let vivid = [
+                    (tint[0] / peak * 0.92).min(1.0),
+                    (tint[1] / peak * 0.92).min(1.0),
+                    (tint[2] / peak * 0.92).min(1.0),
+                ];
+                let dark = [vivid[0] * 0.16 + 0.015, vivid[1] * 0.16 + 0.015, vivid[2] * 0.16 + 0.02];
+                let pale = [
+                    vivid[0] * 0.32 + 0.68,
+                    vivid[1] * 0.32 + 0.68,
+                    vivid[2] * 0.32 + 0.68,
+                ];
+                let t = lum.powf(0.82);
+                let (lo, hi, k) = if t < 0.55 {
+                    (dark, vivid, t / 0.55)
+                } else {
+                    (vivid, pale, (t - 0.55) / 0.45)
+                };
+                rf = lo[0] + (hi[0] - lo[0]) * k;
+                gf = lo[1] + (hi[1] - lo[1]) * k;
+                bf = lo[2] + (hi[2] - lo[2]) * k;
+            }
         }
 
         let dm = if lum > 0.82 {
@@ -399,6 +487,7 @@ fn apply_liquid_glass_optics(src: &RgbaImage, style: IconStyle) -> RgbaImage {
         // Yadokari "Windows 11, but glass" crisp carved-edge bevel + subtle prismatic rim accent
         let rim_strength = match style {
             IconStyle::Clear => 0.84,
+            IconStyle::Tinted => 0.72,
             IconStyle::Dark => {
                 if lum < 0.28 {
                     0.78
@@ -418,6 +507,7 @@ fn apply_liquid_glass_optics(src: &RgbaImage, style: IconStyle) -> RgbaImage {
         };
         let men_strength = match style {
             IconStyle::Clear => 0.26,
+            IconStyle::Tinted => 0.20,
             _ => {
                 if lum < 0.28 {
                     0.18
@@ -656,15 +746,33 @@ fn ensure_macos27_system_assets(icon_dir: &Path, style: IconStyle) {
         }
     };
 
-    let (body_hi, body_mid, body_lo, rim_hi, rim_lo, rib_col) = match style {
+    let (body_hi, body_mid, body_lo, rim_hi, rim_lo, rib_col): (
+        String, String, String, String, String, String,
+    ) = match style {
         IconStyle::Dark => (
-            "#d5deec", "#8f9bb0", "#556074", "#eef4ff", "#6e7a8e", "#cfd8e8",
+            "#d5deec".into(), "#8f9bb0".into(), "#556074".into(),
+            "#eef4ff".into(), "#6e7a8e".into(), "#cfd8e8".into(),
         ),
         IconStyle::Clear => (
-            "#ffffff", "#d8e3f2", "#9eb0c8", "#ffffff", "#b8c7dc", "#ffffff",
+            "#ffffff".into(), "#d8e3f2".into(), "#9eb0c8".into(),
+            "#ffffff".into(), "#b8c7dc".into(), "#ffffff".into(),
         ),
+        IconStyle::Tinted => {
+            // Glass bin in shades of the tint colour, pale at the highlights.
+            let t = tint_color();
+            let mix = |k: f32| {
+                format!(
+                    "#{:02x}{:02x}{:02x}",
+                    ((t[0] * k + (1.0 - k)) * 255.0).round() as u8,
+                    ((t[1] * k + (1.0 - k)) * 255.0).round() as u8,
+                    ((t[2] * k + (1.0 - k)) * 255.0).round() as u8,
+                )
+            };
+            (mix(0.25), mix(0.55), mix(0.85), mix(0.12), mix(0.65), mix(0.30))
+        }
         IconStyle::Default => (
-            "#f2f6fc", "#c2ccd9", "#7d889a", "#ffffff", "#98a4b6", "#eef3fa",
+            "#f2f6fc".into(), "#c2ccd9".into(), "#7d889a".into(),
+            "#ffffff".into(), "#98a4b6".into(), "#eef3fa".into(),
         ),
     };
 
@@ -987,7 +1095,23 @@ fn main() -> Result<()> {
     let preserved_path = sources.join("preserved.json");
 
     let style = IconStyle::from_str(&cli.style);
-    let style_tag = style.as_str();
+    if let Some(rgb) = parse_tint_color(&cli.tint_color) {
+        let _ = TINT_COLOR.set(rgb);
+    }
+    // The tint colour is part of the cache key: switching colour must not
+    // keep serving icons rendered in the previous one.
+    let style_tag = if style == IconStyle::Tinted {
+        let t = tint_color();
+        format!(
+            "tinted-{:02x}{:02x}{:02x}",
+            (t[0] * 255.0).round() as u8,
+            (t[1] * 255.0).round() as u8,
+            (t[2] * 255.0).round() as u8,
+        )
+    } else {
+        style.as_str().to_string()
+    };
+    let style_tag = style_tag.as_str();
     fs::create_dir_all(&icon_dir)?;
     ensure_macos27_system_assets(&icon_dir, style);
 
@@ -1269,9 +1393,28 @@ mod tests {
     }
 
     #[test]
+    fn tinted_is_a_monochrome_duotone() {
+        // Saturated red source, default (blue) tint: centre must come out
+        // blue-dominant, and a white mark stays brighter than a black one.
+        let red = RgbaImage::from_pixel(64, 64, Rgba([230, 30, 30, 255]));
+        let (out, _) = render_squircle_icon(&red, IconStyle::Tinted);
+        let c = out.get_pixel(128, 128).0;
+        assert!(c[2] > c[0] && c[2] > c[1], "tinted centre {c:?} not blue-dominant");
+        let white = RgbaImage::from_pixel(64, 64, Rgba([255, 255, 255, 255]));
+        let black = RgbaImage::from_pixel(64, 64, Rgba([0, 0, 0, 255]));
+        let w = render_squircle_icon(&white, IconStyle::Tinted).0;
+        let b = render_squircle_icon(&black, IconStyle::Tinted).0;
+        assert!(w.get_pixel(128, 128)[2] > b.get_pixel(128, 128)[2] + 80);
+        assert_eq!(parse_tint_color("#0a84ff"), Some([10.0 / 255.0, 132.0 / 255.0, 1.0]));
+        assert!(parse_tint_color("blue").is_some());
+        assert!(parse_tint_color("").is_none());
+        assert!(parse_tint_color("#xyz").is_none());
+    }
+
+    #[test]
     fn optics_lut_renders_clean_squircle() {
         let src = RgbaImage::from_pixel(64, 64, Rgba([20, 120, 240, 255]));
-        for style in [IconStyle::Default, IconStyle::Dark, IconStyle::Clear] {
+        for style in [IconStyle::Default, IconStyle::Dark, IconStyle::Clear, IconStyle::Tinted] {
             let (out, mode) = render_squircle_icon(&src, style);
             assert_eq!(mode, "full-bleed");
             assert_eq!(out.dimensions(), (256, 256));

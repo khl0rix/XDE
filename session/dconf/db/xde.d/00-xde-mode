@@ -3,12 +3,47 @@ disable-user-extensions=true
 
 [org/gnome/desktop/wm/preferences]
 button-layout='close,minimize,maximize:'
+# macOS default: double-click title bar = Zoom (toggle-maximize in Mutter
+# terms; XDE Zoom is Fill-sized). Synced from the XDE setting at runtime.
+action-double-click-titlebar='toggle-maximize'
+
+[org/gnome/mutter]
+# XDE implements macOS drag tiling itself (preview, Option-drag, quarters);
+# Mutter's built-in edge tiling would fight it with a second preview.
+edge-tiling=false
 
 [org/gnome/desktop/interface]
 enable-hot-corners=false
 color-scheme='prefer-dark'
+gtk-theme='Yaru-blue-dark'
+cursor-theme='XDE'
+cursor-size=24
 font-name='Inter 10'
 document-font-name='Inter 11'
 monospace-font-name='Monospace 10'
 clock-show-weekday=true
 show-battery-percentage=true
+
+# Default wallpaper: XDE light/dark pair (registered as "XDE Glass" in
+# wallpaper/xde.xml). These are system-db defaults only: a wallpaper the user
+# picks inside the XDE session is stored in user-db:xde and wins over them.
+# GNOME Shell picks picture-uri vs picture-uri-dark from color-scheme, so the
+# pair follows light/dark appearance without a script rewriting user choices.
+[org/gnome/desktop/background]
+picture-uri='file:///usr/local/share/xde/backgrounds/xde-light.png'
+picture-uri-dark='file:///usr/local/share/xde/backgrounds/xde-dark.png'
+picture-options='zoom'
+
+[org/gnome/mutter/keybindings]
+# XDE owns Super+Left/Right tiling (macOS window behaviour); clear the
+# built-in bindings so the same accelerators are not registered twice.
+toggle-tiled-left=@as []
+toggle-tiled-right=@as []
+
+[org/gnome/desktop/wm/keybindings]
+# Super+Up/Down are XDE Fill / Return to Previous Size; Ctrl+Alt+arrows
+# are XDE tiling (macOS Fn+Control mapping), not workspace switching.
+maximize=@as []
+unmaximize=@as []
+switch-to-workspace-left=@as []
+switch-to-workspace-right=@as []

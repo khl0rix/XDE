@@ -1,0 +1,585 @@
+/* XDE macOS 27 — GTK3 light theme.
+ * Light counterpart of the dark base, selector-for-selector (macOS 27:
+ * edge-to-edge tinted sidebar, unified toolbar, ~14px corners).
+ * Rendered by scripts/render-theme.py after the traffic-light section
+ * and the shared gtk/files rules; keep in sync with the dark base. */
+window {
+    font-family: Inter, "Noto Sans CJK SC", sans-serif;
+    font-size: 10pt;
+}
+window headerbar .title { font-weight: 600; }
+window .caption, window .subtitle { font-size: 9pt; }
+window .monospace { font-family: monospace; }
+
+/* =========================================================================
+ * macOS Frosted Glass Visual Polish + Clean Aligned HeaderBar + CMY Dots
+ * GTK3 & Chromium GTK titlebars
+ * ========================================================================= */
+
+/* macOS 27 unified toolbar bar (GTK3, Chromium & Mutter SSD): definite tinted
+ * bar, bottom hairline, unified ~14px top corners (Shell clips the window). */
+headerbar,
+.titlebar,
+.default-decoration,
+.ssd .titlebar,
+window.ssd headerbar.titlebar,
+headerbar.default-decoration {
+    min-height: 40px;
+    background-color: rgba(246, 246, 248, 0.96);
+    background-image: linear-gradient(to bottom, rgba(255, 255, 255, 0.40), rgba(255, 255, 255, 0.00) 55%);
+    padding-left: 10px;
+    padding-right: 10px;
+    border: none;
+    border-radius: 14px 14px 0 0;
+    box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+headerbar .title,
+.titlebar .title,
+.ssd .titlebar .title {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: rgba(29, 29, 31, 0.92);
+}
+
+headerbar .left,
+.titlebar .left {
+    margin-left: 4px;
+}
+
+headerbar .right,
+.titlebar .right {
+    margin-right: 4px;
+}
+
+headerbar:backdrop,
+.titlebar:backdrop,
+.default-decoration:backdrop,
+.ssd .titlebar:backdrop,
+window.ssd headerbar.titlebar:backdrop {
+    background-color: rgba(240, 240, 243, 0.95);
+    background-image: none;
+}
+
+/* Borderless toolbar buttons at rest; 7px rounded rect on hover/active (macOS 27, matching GTK4) */
+headerbar button:not(.titlebutton),
+.titlebar button:not(.titlebutton) {
+    min-height: 26px;
+    min-width: 26px;
+    padding: 0 7px;
+    margin: 0 1px;
+    border-radius: 7px;
+    background-color: transparent;
+    border: 1px solid transparent;
+    box-shadow: none;
+    transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+headerbar button:not(.titlebutton):hover,
+.titlebar button:not(.titlebutton):hover {
+    background-color: rgba(0, 0, 0, 0.088);
+    border-color: rgba(0, 0, 0, 0.072);
+}
+
+headerbar button:not(.titlebutton):checked,
+headerbar button:not(.titlebutton):active,
+.titlebar button:not(.titlebutton):checked,
+.titlebar button:not(.titlebutton):active {
+    background-color: rgba(0, 0, 0, 0.128);
+    border-color: rgba(0, 0, 0, 0.108);
+}
+
+headerbar .linked,
+.titlebar .linked {
+    background-color: rgba(0, 0, 0, 0.048);
+    border: 1px solid rgba(0, 0, 0, 0.081);
+    border-radius: 8px;
+    padding: 1px;
+}
+
+headerbar .linked > button:not(.titlebutton),
+.titlebar .linked > button:not(.titlebutton) {
+    min-height: 24px;
+    margin: 0;
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+    border-radius: 6px;
+}
+
+/* =========================================================================
+ * macOS Frosted Glass Right-Click Context Menus (GTK3 — single BMS rim)
+ * ========================================================================= */
+
+menu,
+.menu,
+.context-menu,
+popover.background,
+menu.desktopmenu,
+.csd menu.desktopmenu {
+    min-width: 196px;
+    margin: 0;
+    background-color: rgba(250, 250, 252, 0.74);
+    background-image: none;
+    border-radius: 14px;
+    border: none;
+    box-shadow: none;
+    text-shadow: none;
+    padding: 5px;
+    font-size: 13px;
+}
+
+window.popup,
+window.popup.background,
+window.popup.csd,
+window.popup decoration,
+.csd.popup,
+.csd.popup decoration,
+.desktopmenu.csd.popup,
+.desktopmenu.csd.popup decoration {
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    margin: 0;
+    padding: 0;
+    border-radius: 14px;
+}
+
+menu menuitem,
+.menu menuitem,
+.context-menu menuitem,
+menu.desktopmenu menuitem,
+menu.desktopmenu menuitem:dir(ltr),
+menu.desktopmenu menuitem:dir(rtl),
+menu.desktopmenu menuitem:first-child,
+menu.desktopmenu menuitem:last-child {
+    border-radius: 8px;
+    padding: 1px 8px;
+    margin: 0;
+    min-height: 16px;
+    font-size: 11.5px;
+    font-weight: 400;
+    letter-spacing: -0.008em;
+    color: rgba(29, 29, 31, 0.96);
+    transition: background-color 120ms ease;
+}
+
+menu.desktopmenu menuitem label,
+menu menuitem label {
+    margin: 0;
+    padding: 0;
+}
+
+menu.desktopmenu menuitem check,
+menu.desktopmenu menuitem radio {
+    min-width: 0;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+}
+
+menu menuitem:hover,
+.menu menuitem:hover,
+.context-menu menuitem:hover,
+menu.desktopmenu menuitem:hover {
+    background-color: rgba(10, 132, 255, 0.92);
+    color: #ffffff;
+}
+
+menu separator,
+.menu separator,
+.context-menu separator,
+menu.desktopmenu separator,
+menu.desktopmenu separator:dir(ltr),
+menu.desktopmenu separator:dir(rtl) {
+    background-color: rgba(0, 0, 0, 0.144);
+    min-height: 1px;
+    margin: 2px 8px;
+}
+
+/* =========================================================================
+ * macOS Aqua Selection & Sleek Thin Scrollbars (aligned with GTK4)
+ * ========================================================================= */
+selection {
+    background-color: #b9d6f5;
+    color: #1d1d1f;
+}
+
+scrollbar slider {
+    min-width: 6px;
+    min-height: 6px;
+    border-radius: 9999px;
+    background-color: rgba(0, 0, 0, 0.176);
+}
+
+scrollbar slider:hover {
+    background-color: rgba(0, 0, 0, 0.304);
+}
+
+/* Native window materials — keep Files and browser decoration rules independent. */
+
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) {
+    background-color: rgba(248, 248, 250, 0.96);
+    color: rgba(29, 29, 31, 0.92);
+    border-radius: 0px;
+    outline: none;
+    font-size: 13px;
+    transition: background-color 180ms ease;
+}
+
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip):backdrop {
+    background-color: #f5f5f7;
+}
+
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) decoration,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip):backdrop decoration {
+    border-radius: 0px;
+    border: none;
+    box-shadow: 0 0 0 14px transparent;
+}
+
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip).maximized decoration,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip).fullscreen decoration {
+    box-shadow: none;
+}
+
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) placessidebar,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) .sidebar {
+    background-color: rgba(233, 235, 239, 0.82);
+    color: rgba(29, 29, 31, 0.92);
+    box-shadow: inset -1px 0 0 rgba(0, 0, 0, 0.10);
+    transition: background-color 180ms ease;
+}
+
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) placessidebar:backdrop,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) .sidebar:backdrop {
+    background-color: #ececf0;
+}
+
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) placessidebar list,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) .sidebar list {
+    background-color: transparent;
+}
+
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) headerbar {
+    background-image: none;
+    background-color: rgba(246, 246, 248, 0.92);
+    color: rgba(29, 29, 31, 0.92);
+    transition: background-color 180ms ease;
+}
+
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) headerbar:backdrop {
+    background-color: #f0f0f3;
+}
+
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) .sidebar-pane headerbar,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) .sidebar headerbar {
+    background-color: rgba(246, 246, 248, 0.96);
+    border-radius: 14px 0 0 0;
+}
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) .sidebar-pane headerbar:backdrop,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) .sidebar headerbar:backdrop {
+    background-color: #f0f0f3;
+}
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) sheet headerbar,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) sheet headerbar:backdrop {
+    background-color: transparent;
+}
+
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) popover.background,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) menu {
+    margin: 0;
+    background-image: none;
+    background-color: rgba(250, 250, 252, 0.72);
+    color: rgba(29, 29, 31, 0.94);
+    border-radius: 12px;
+    border: none;
+    text-shadow: none;
+    box-shadow: none;
+}
+
+window.popup.csd:not(.chromium) menu {
+    margin: 0;
+    background-image: none;
+    background-color: rgba(250, 250, 252, 0.72);
+    color: rgba(29, 29, 31, 0.94);
+    border-radius: 12px;
+    border: none;
+    text-shadow: none;
+    box-shadow: none;
+}
+
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip).dialog,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip).messagedialog,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip).filechooser {
+    background-color: rgba(250, 250, 252, 0.88);
+    background-image: none;
+    border-radius: 14px;
+    border: none;
+    text-shadow: none;
+    box-shadow: none;
+}
+
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip).dialog headerbar,
+window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip).messagedialog headerbar {
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+}
+
+window.dialog .dialog-action-area button,
+window.messagedialog .dialog-action-area button {
+    background-color: rgba(255, 255, 255, 0.88);
+    background-image: none;
+    color: rgba(29, 29, 31, 0.95);
+    border: 1px solid rgba(0, 0, 0, 0.144);
+    border-radius: 9px;
+    padding: 5px 18px;
+    margin: 4px 4px;
+    min-height: 28px;
+    font-weight: 500;
+    box-shadow: none;
+}
+
+window.dialog .dialog-action-area button:hover,
+window.messagedialog .dialog-action-area button:hover {
+    background-color: rgba(0, 0, 0, 0.07);
+}
+
+window.dialog .dialog-action-area button.suggested-action,
+window.dialog .dialog-action-area button.default,
+window.messagedialog .dialog-action-area button.suggested-action,
+window.messagedialog .dialog-action-area button.default {
+    background-color: #0a84ff;
+    border-color: rgba(0, 0, 0, 0.198);
+    color: #ffffff;
+    font-weight: 600;
+}
+
+/* DING uses a GTK3 menu in a separate popup window. Keep zero margin & shadow so BMS refraction owns the clean rounded rim with no corner bleed. */
+window.popup.desktopmenu,
+window.popup.desktopmenu decoration,
+window.popup.csd.desktopmenu,
+window.popup.csd.desktopmenu decoration {
+    background-image: none;
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+    margin: 0;
+    padding: 0;
+    border-radius: 12px;
+}
+window.popup.csd.desktopmenu menu.desktopmenu,
+window.desktopmenu menu.desktopmenu,
+menu.desktopmenu {
+    min-width: 184px;
+    margin: 0;
+    background-image: none;
+    background-color: rgba(250, 250, 252, 0.66);
+    border-radius: 12px;
+    border: none;
+    box-shadow: none;
+    padding: 5px;
+    text-shadow: none;
+}
+window.desktopmenu menu.desktopmenu menuitem, menu.desktopmenu > menuitem:dir(ltr),
+menu.desktopmenu > menuitem:dir(rtl) {
+    min-height: 20px;
+    min-width: 168px;
+    border-radius: 7px;
+    padding: 1px 8px;
+    text-shadow: none;
+}
+window.desktopmenu menu.desktopmenu separator { margin: 3px 8px; }
+
+/* AURORA_MACOS_IBUS_CANDIDATE: macOS 27 Liquid Glass long-capsule IBus candidate bar */
+@define-color theme_selected_bg_color #0a84ff;
+@define-color theme_selected_fg_color #ffffff;
+
+#IBusCandidate,
+window#IBusCandidate,
+window.popup#IBusCandidate {
+    background-color: rgba(250, 250, 252, 0.74);
+    background-image: none;
+    color: rgba(29, 29, 31, 0.96);
+    border: none;
+    border-radius: 16px;
+    padding: 0;
+    margin: 0;
+    box-shadow: none;
+    font-family: Inter, "SF Pro Text", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+    font-size: 13px;
+}
+
+#IBusCandidate > box,
+window#IBusCandidate > box {
+    background-color: transparent;
+    border-radius: 16px;
+    padding: 4px 6px;
+    margin: 0;
+    border: none;
+}
+
+/* Hide legacy IBus 6px gray left drag handle */
+#IBusHandle,
+#IBusCandidate #IBusHandle,
+#IBusCandidate widget#IBusHandle {
+    background: transparent;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    opacity: 0;
+    min-width: 0;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+}
+
+#IBusCandidate eventbox {
+    background-color: transparent;
+    border-radius: 999px;
+    padding: 0 1px;
+    margin: 0;
+}
+
+#IBusCandidate label {
+    color: rgba(29, 29, 31, 0.96);
+    padding: 2px 8px;
+    margin: 0;
+    border-radius: 999px;
+    font-family: Inter, "SF Pro Text", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: 0.01em;
+    text-shadow: none;
+}
+
+#IBusCandidate label:selected,
+#IBusCandidate .selected {
+    background-color: #0a84ff;
+    color: #ffffff;
+    font-weight: 600;
+    border-radius: 999px;
+    text-shadow: none;
+}
+
+/* Avoid cold SVG icon sandbox (bwrap/glycin) popup delay on candidate page buttons */
+#IBusCandidate button {
+    background: transparent;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    min-width: 18px;
+    min-height: 18px;
+    padding: 2px;
+    margin: 0 1px;
+    border-radius: 999px;
+    color: rgba(29, 29, 31, 0.62);
+}
+
+#IBusCandidate button image {
+    -gtk-icon-transform: scale(0.8);
+}
+
+#IBusCandidate button:hover {
+    background-color: rgba(0, 0, 0, 0.128);
+    color: #1d1d1f;
+}
+
+#IBusCandidate button:disabled {
+    color: rgba(29, 29, 31, 0.24);
+}
+
+#IBusCandidate separator {
+    background-color: rgba(0, 0, 0, 0.128);
+    min-height: 1px;
+    min-width: 1px;
+    margin: 3px 4px;
+}
+
+/* =========================================================================
+ * XDE macOS 27 Upgrade — Edge-to-Edge Sidebar, Finder Density & Unified Toolbar
+ * ========================================================================= */
+placessidebar,
+placessidebar.sidebar,
+.sidebar {
+    /* Edge-to-edge tinted surface, square corners, hairline divider. */
+    background-color: rgba(233, 235, 239, 0.84);
+    margin: 0;
+    border-radius: 0;
+    box-shadow: inset -1px 0 0 rgba(0, 0, 0, 0.11);
+}
+
+placessidebar list,
+.sidebar list {
+    background-color: transparent;
+    margin: 0;
+    border-radius: 0;
+    padding: 4px 0;
+}
+
+placessidebar row,
+.sidebar row {
+    min-height: 32px;
+    margin: 1px 4px;
+    padding: 0 8px;
+    font-size: 13px;
+    border-radius: 8px;
+}
+
+placessidebar row:hover,
+.sidebar row:hover {
+    background-color: rgba(0, 0, 0, 0.064);
+}
+
+placessidebar row:selected,
+.sidebar row:selected {
+    background-color: rgba(0, 0, 0, 0.112);
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.068);
+    color: #1d1d1f;
+}
+
+placessidebar row:selected:backdrop,
+.sidebar row:selected:backdrop {
+    background-color: rgba(0, 0, 0, 0.064);
+    color: rgba(29, 29, 31, 0.78);
+}
+
+/* No monochrome tint on sidebar icons: colourful app icons show through. */
+placessidebar row image,
+.sidebar row image {
+    margin-right: 2px;
+}
+
+headerbar button:not(.titlebutton) {
+    border-radius: 7px;
+}
+
+headerbar entry {
+    border-radius: 8px;
+}
+
+headerbar entry.search {
+    border-radius: 999px;
+}
+
+popover.background {
+    border-radius: 14px;
+    border: none;
+    background-color: rgba(250, 250, 252, 0.78);
+}
+
+
+/* Light base canvas (GTK3 base only colours CSD windows explicitly). */
+window.background {
+    background-color: #f5f5f7;
+    color: #1d1d1f;
+}
+placessidebar row:selected,
+.sidebar row:selected {
+    color: #1d1d1f;
+}

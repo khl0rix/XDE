@@ -36,7 +36,7 @@ interface SpaceRecord {
 }
 
 /**
- * Authentic macOS Tahoe / Sequoia Mission Control Top Spaces Bar (Reusable Per-Workspace Pool).
+ * Authentic macOS 27 Mission Control Top Spaces Bar (Reusable Per-Workspace Pool).
  *
  * - Reuses pill buttons, thumbnail cards, and sharp wallpaper clones per `Meta.Workspace`
  *   (zero `destroy_all_children()` flicker or GC churn during rapid swipes & workspace switches!).

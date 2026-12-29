@@ -7,7 +7,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { isActorAlive, SafeModalGrab, trackActor } from '../core/actorSafe.js';
 import { MaterialTier } from '../core/config.js';
 import { GlassManager } from '../compositor/glassManager.js';
-import { animatePopoverClose, animatePopoverOpen, cancelActorMotion } from '../compositor/motion.js';
+import { animateMenuPopClose, animateMenuPopOpen, cancelActorMotion } from '../compositor/motion.js';
 
 export type GlassMenuEntry =
     | { type: 'separator' }
@@ -52,6 +52,8 @@ export class XdeGlassContextMenu {
     private _subHoverTimerId = 0;
     private _grab = new SafeModalGrab();
     private _isOpen = false;
+    /** Anchor-relative MenuPop pivot from the last openAt placement. */
+    private _menuPivot: [number, number] = [0.5, 0];
     private _onCloseCb: (() => void) | null = null;
     private _monBounds = { x: 0, y: 0, width: 1440, height: 900 };
 
@@ -354,7 +356,10 @@ export class XdeGlassContextMenu {
         this._subCard.visible = true;
         this._subOpen = true;
         this._subEffect?.invalidate_cache?.();
-        animatePopoverOpen(this._subCard, this._subEffect);
+        // MenuPop from the parent-menu edge: pivot on the side facing the
+        // parent card (left when opening rightward, right when flipped).
+        animateMenuPopOpen(this._subCard, this._subEffect,
+            { pivot: [sx >= cx ? 0 : 1, 0.5] });
     }
 
     public openAt(
@@ -367,6 +372,12 @@ export class XdeGlassContextMenu {
         if (!isActorAlive(this._overlay) || !isActorAlive(this._card))
             return;
 
+        // Reopening mid-close (or while open) continues the MenuPop from
+        // the card's live opacity/scale instead of snapping back to the
+        // closed state; close(true) below would reset both.
+        const reopen = isActorAlive(this._overlay) && this._overlay.visible
+            ? { startOpacity: this._card.opacity, startScale: this._card.scale_x }
+            : {};
         this.close(true);
         this._onCloseCb = onClose ?? null;
         this._populateCard(this._card, entries, true);
@@ -403,15 +414,24 @@ export class XdeGlassContextMenu {
             px = Math.max(mon.x + 8, Math.min(mon.x + mon.width - cardW - 8, px));
             py = Math.max(mon.y + topPad, Math.min(mon.y + mon.height - cardH - 8, py));
             this._card.set_position(px - mon.x, py - mon.y);
+            // MenuPop grows out of the anchor point: pivot is the anchor
+            // expressed in card fractions (clamped to the card edge).
+            const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+            this._menuPivot = [
+                clamp01((anchorX - px) / Math.max(1, cardW)),
+                clamp01((anchorY - py) / Math.max(1, cardH)),
+            ];
         }
 
         this._isOpen = true;
         this._overlay.reactive = true;
         this._overlay.visible = true;
+        this._card.reactive = true;
         Main.uiGroup.set_child_above_sibling(this._overlay, null);
         this._grab.acquire(this._overlay, Shell.ActionMode.POPUP);
         this._effect?.invalidate_cache?.();
-        animatePopoverOpen(this._card, this._effect);
+        animateMenuPopOpen(this._card, this._effect,
+            { pivot: this._menuPivot, ...reopen });
     }
 
     public updateEntries(entries: GlassMenuEntry[]): void {
@@ -451,11 +471,14 @@ export class XdeGlassContextMenu {
             return;
         }
 
-        animatePopoverClose(this._card, this._effect, () => {
+        // The dissolve tail must not eat clicks meant for what's beneath.
+        if (isActorAlive(this._card))
+            this._card.reactive = false;
+        animateMenuPopClose(this._card, this._effect, () => {
             if (!this._isOpen && isActorAlive(this._overlay))
                 this._overlay.visible = false;
             cb?.();
-        });
+        }, { pivot: this._menuPivot });
     }
 
     public destroy(): void {

@@ -10,7 +10,7 @@
       <summary>Enable built-in XDE Liquid Glass Dock</summary>
     </key>
     <key name="dock-icon-size" type="i">
-      <default>36</default>
+      <default>48</default>
       <summary>Dock icon size in logical pixels</summary>
     </key>
     <key name="dock-intellihide" type="b">
@@ -18,16 +18,53 @@
       <summary>Auto-hide Dock on maximized windows (fullscreen always hides Dock)</summary>
     </key>
     <key name="dock-magnification" type="b">
-      <default>false</default>
+      <default>true</default>
       <summary>Enable subtle parabolic macOS Dock icon magnification on hover</summary>
     </key>
     <key name="glass-clarity-mode" type="s">
       <default>'balanced'</default>
-      <summary>Liquid Glass v3 clarity preset: clear | balanced | frosted</summary>
+      <summary>Legacy Liquid Glass clarity preset: clear | balanced | frosted (kept in sync with glass-tint for rollback)</summary>
+    </key>
+    <key name="glass-tint" type="d">
+      <range min="0" max="1"/>
+      <default>0.35</default>
+      <summary>macOS 27 Liquid Glass transparency: 0 = ultra-clear, 1 = fully tinted</summary>
+    </key>
+    <key name="animation-softness" type="d">
+      <range min="0" max="1"/>
+      <default>0.5</default>
+      <summary>Animation softness: 0 = firm (near-critical damping), 0.5 = calibrated default, 1 = loose and bouncy</summary>
     </key>
     <key name="icon-style" type="s">
       <default>'default'</default>
-      <summary>macOS 27 app icon finish: default | dark | clear</summary>
+      <summary>macOS 27 app icon finish: default | dark | clear | tinted</summary>
+    </key>
+    <key name="icon-tint-color" type="s">
+      <default>''</default>
+      <summary>Tinted icon colour: empty follows the system accent colour, otherwise #rrggbb or an accent name</summary>
+    </key>
+    <key name="dock-minimize-to-slot" type="b">
+      <default>true</default>
+      <summary>Minimize windows into a thumbnail slot on the right side of the Dock (macOS Desktop &amp; Dock &gt; Windows)</summary>
+    </key>
+    <key name="dock-downloads-stack" type="b">
+      <default>true</default>
+      <summary>Show the Downloads folder stack on the right side of the Dock</summary>
+    </key>
+    <key name="dock-stack-sort" type="s">
+      <choices><choice value="date-added"/><choice value="date-modified"/><choice value="date-created"/><choice value="name"/><choice value="kind"/></choices>
+      <default>'date-added'</default>
+      <summary>Dock stack sort order (macOS stack right-click &gt; Sort By)</summary>
+    </key>
+    <key name="dock-stack-view" type="s">
+      <choices><choice value="automatic"/><choice value="fan"/><choice value="grid"/><choice value="list"/></choices>
+      <default>'automatic'</default>
+      <summary>Dock stack content view: automatic | fan | grid | list</summary>
+    </key>
+    <key name="dock-stack-display" type="s">
+      <choices><choice value="stack"/><choice value="folder"/></choices>
+      <default>'stack'</default>
+      <summary>Dock stack icon: layered file preview (stack) or plain folder (folder)</summary>
     </key>
     <key name="spotlight-shortcut" type="as">
       <default>['&lt;Alt&gt;space']</default>
@@ -58,12 +95,94 @@
       <summary>Magic Lamp animation duration in milliseconds</summary>
     </key>
     <key name="window-corner-radius" type="i">
-      <default>20</default>
+      <default>14</default>
       <summary>Floating window corner radius in logical pixels</summary>
     </key>
     <key name="window-controls-side" type="s">
       <default>'left'</default>
       <summary>Window traffic-light button placement inside XDE: left | right</summary>
+    </key>
+    <key name="titlebar-double-click-action" type="s">
+      <choices><choice value="zoom"/><choice value="fill"/><choice value="minimize"/><choice value="none"/></choices>
+      <default>'zoom'</default>
+      <summary>macOS 27 title-bar double-click: zoom | fill | minimize | none</summary>
+    </key>
+    <key name="tile-margins" type="b">
+      <default>true</default>
+      <summary>Tiled windows have margins (macOS Desktop &amp; Dock &gt; Windows)</summary>
+    </key>
+    <key name="green-button-action" type="s">
+      <choices><choice value="fullscreen"/><choice value="zoom"/></choices>
+      <default>'fullscreen'</default>
+      <summary>Green traffic-light click: fullscreen (macOS) | zoom (legacy GNOME maximize)</summary>
+    </key>
+    <key name="fullscreen-own-workspace" type="b">
+      <default>true</default>
+      <summary>Full screen windows get their own Space (dedicated workspace), as on macOS</summary>
+    </key>
+    <key name="window-fullscreen-shortcut" type="as">
+      <default>['&lt;Control&gt;&lt;Super&gt;f']</default>
+      <summary>Toggle full screen (macOS Control+Command+F)</summary>
+    </key>
+    <key name="window-tile-left-shortcut" type="as">
+      <default>['&lt;Control&gt;&lt;Alt&gt;Left', '&lt;Super&gt;Left']</default>
+      <summary>Tile left half (macOS Fn+Control+Left, mapped)</summary>
+    </key>
+    <key name="window-tile-right-shortcut" type="as">
+      <default>['&lt;Control&gt;&lt;Alt&gt;Right', '&lt;Super&gt;Right']</default>
+      <summary>Tile right half</summary>
+    </key>
+    <key name="window-tile-top-shortcut" type="as">
+      <default>['&lt;Control&gt;&lt;Alt&gt;Up']</default>
+      <summary>Tile top half</summary>
+    </key>
+    <key name="window-tile-bottom-shortcut" type="as">
+      <default>['&lt;Control&gt;&lt;Alt&gt;Down']</default>
+      <summary>Tile bottom half</summary>
+    </key>
+    <key name="window-fill-shortcut" type="as">
+      <default>['&lt;Control&gt;&lt;Alt&gt;f', '&lt;Super&gt;Up']</default>
+      <summary>Fill visible area (macOS Fn+Control+F, mapped)</summary>
+    </key>
+    <key name="window-center-shortcut" type="as">
+      <default>['&lt;Control&gt;&lt;Alt&gt;c']</default>
+      <summary>Center window (macOS Fn+Control+C, mapped)</summary>
+    </key>
+    <key name="window-restore-shortcut" type="as">
+      <default>['&lt;Control&gt;&lt;Alt&gt;r', '&lt;Super&gt;Down']</default>
+      <summary>Return to previous size (macOS Fn+Control+R, mapped)</summary>
+    </key>
+    <key name="window-tile-top-left-shortcut" type="as">
+      <default>['&lt;Control&gt;&lt;Alt&gt;u']</default>
+      <summary>Tile top-left quarter (XDE extra)</summary>
+    </key>
+    <key name="window-tile-top-right-shortcut" type="as">
+      <default>['&lt;Control&gt;&lt;Alt&gt;i']</default>
+      <summary>Tile top-right quarter (XDE extra)</summary>
+    </key>
+    <key name="window-tile-bottom-left-shortcut" type="as">
+      <default>['&lt;Control&gt;&lt;Alt&gt;j']</default>
+      <summary>Tile bottom-left quarter (XDE extra)</summary>
+    </key>
+    <key name="window-tile-bottom-right-shortcut" type="as">
+      <default>['&lt;Control&gt;&lt;Alt&gt;k']</default>
+      <summary>Tile bottom-right quarter (XDE extra)</summary>
+    </key>
+    <key name="window-arrange-left-right-shortcut" type="as">
+      <default>['&lt;Control&gt;&lt;Alt&gt;&lt;Shift&gt;Left']</default>
+      <summary>Arrange left &amp; right</summary>
+    </key>
+    <key name="window-arrange-right-left-shortcut" type="as">
+      <default>['&lt;Control&gt;&lt;Alt&gt;&lt;Shift&gt;Right']</default>
+      <summary>Arrange right &amp; left</summary>
+    </key>
+    <key name="window-arrange-top-bottom-shortcut" type="as">
+      <default>['&lt;Control&gt;&lt;Alt&gt;&lt;Shift&gt;Up']</default>
+      <summary>Arrange top &amp; bottom</summary>
+    </key>
+    <key name="window-arrange-bottom-top-shortcut" type="as">
+      <default>['&lt;Control&gt;&lt;Alt&gt;&lt;Shift&gt;Down']</default>
+      <summary>Arrange bottom &amp; top</summary>
     </key>
     <key name="enable-live-wallpaper" type="b">
       <default>false</default>

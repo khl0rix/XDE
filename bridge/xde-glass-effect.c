@@ -7,6 +7,9 @@ struct _XdeGlassEffect {
     XdeGlassMaterialConfig mat;
     int tier;
     int clarity;
+    /* Continuous tint slider override (macOS 27 Appearance > Liquid Glass):
+     * -1 = unset, use the preset tint from preset_with_clarity; 0..1 = user amount. */
+    float tint_amount;
     float corner_radius;
     gboolean corners_top;
     gboolean corners_bottom;
@@ -335,6 +338,7 @@ xde_glass_effect_init (XdeGlassEffect *self)
 {
     self->tier = XDE_MATERIAL_FROSTED_LIQUID_GLASS;
     self->clarity = XDE_CLARITY_BALANCED_CLEAR;
+    self->tint_amount = -1.0f;
     self->mat = xde_material_get_preset_with_clarity (
         (XdeMaterialTier) self->tier, (XdeGlassClarityMode) self->clarity);
     self->corner_radius = 20.0f;
@@ -375,6 +379,24 @@ xde_glass_effect_new (int tier)
     return self;
 }
 
+/* Map the continuous slider amount (0..1, ultra-clear .. fully tinted) to the
+ * shader tint mix factor. Piecewise linear through the macOS 27 default point:
+ * 0 -> 0 (tint-free), 0.35 -> ~0.18 (close to the BalancedClear preset tint),
+ * 1 -> 0.55 (strong tint, still translucent). The Dock lens tier takes half,
+ * matching the tier scaling in Rust preset_with_clarity. */
+static float
+tint_amount_to_strength (XdeGlassEffect *self, float amount)
+{
+    float strength;
+    if (amount <= 0.35f)
+        strength = (amount / 0.35f) * 0.18f;
+    else
+        strength = 0.18f + ((amount - 0.35f) / 0.65f) * (0.55f - 0.18f);
+    if (self->tier == XDE_MATERIAL_CRYSTAL_CLEAR_LENS)
+        strength *= 0.5f;
+    return strength;
+}
+
 static void
 refresh_material (XdeGlassEffect *self)
 {
@@ -382,10 +404,17 @@ refresh_material (XdeGlassEffect *self)
     self->mat = xde_material_get_preset_with_clarity (
         (XdeMaterialTier) self->tier, (XdeGlassClarityMode) MIN (self->clarity, 2));
     if (self->clarity == 3) {
+        /* Opaque reduce-transparency fallback: the tint slider must not
+         * override it back to translucent. */
         self->mat.tint = self->mat.tint_a = 1.0f;
         self->mat.tint_r = self->mat.tint_g = 0.16f;
         self->mat.tint_b = 0.17f;
         self->mat.strength = 0.0f;
+    } else if (self->tint_amount >= 0.0f) {
+        self->mat.tint = tint_amount_to_strength (self, self->tint_amount);
+        self->mat.tint_r = self->mat.tint_g = 0.16f;
+        self->mat.tint_b = 0.17f;
+        self->mat.tint_a = 1.0f;
     }
 }
 
@@ -409,6 +438,28 @@ xde_glass_effect_set_clarity_mode (XdeGlassEffect *self, int clarity)
     self->clarity = c;
     refresh_material (self);
     self->pyr.have_capture = FALSE;
+    safe_queue_repaint (self);
+}
+
+/**
+ * xde_glass_effect_set_tint_amount:
+ * @self: A #XdeGlassEffect
+ * @amount: Continuous tint amount, 0 (ultra-clear) .. 1 (fully tinted);
+ *   a negative value clears the override and returns to the preset tint
+ *
+ * Overrides the preset readability tint with the user's continuous slider
+ * value (macOS 27 Appearance > Liquid Glass). Has no effect while the
+ * opaque reduce-transparency clarity mode (3) is active.
+ */
+void
+xde_glass_effect_set_tint_amount (XdeGlassEffect *self, float amount)
+{
+    g_return_if_fail (XDE_IS_GLASS_EFFECT (self));
+    float a = amount < 0.0f ? -1.0f : CLAMP (amount, 0.0f, 1.0f);
+    if (fabsf (self->tint_amount - a) < 1e-3f)
+        return;
+    self->tint_amount = a;
+    refresh_material (self);
     safe_queue_repaint (self);
 }
 

@@ -1,7 +1,9 @@
-import { animationsEnabled } from '../core/animationPolicy.js';
+import { animationsEnabled, getAnimationSoftness } from '../core/animationPolicy.js';
 import Clutter from 'gi://Clutter';
 import { isActorAlive, trackActor } from '../core/actorSafe.js';
-import { SpringPreset, springDurationMs, springEval } from '../core/native.js';
+import {
+    SpringName, springInterruptDurationMs, springParamsFor, springSettleMs, springValue,
+} from '../core/springTable.js';
 
 export interface ActiveAnimation {
     stop(): void;
@@ -20,9 +22,10 @@ export function cancelActorMotion(actor: any): void {
 }
 
 /**
- * Drives a high-refresh (60/120/165Hz) Clutter.Timeline using Rust's exact closed-form
- * damped harmonic oscillator (`Xde.spring_eval`). Automatically halts on actor destroy
- * (zero disposed-object crashes!) and respects system reduced-motion.
+ * Drives a high-refresh (60/120/165Hz) Clutter.Timeline; spring curves come
+ * from the closed-form TS table in core/springTable.ts (Softness-aware).
+ * Automatically halts on actor destroy (zero disposed-object crashes!) and
+ * respects system reduced-motion.
  */
 export function runSpringTimeline(
     actor: any,
@@ -107,55 +110,158 @@ export function runSpringTimeline(
     return handle;
 }
 
+/**
+ * Runs one springTable preset on `actor`: onFrame receives the spring
+ * progress s (0 -> 1, overshooting past 1 for underdamped presets) and the
+ * elapsed ms. Softness is re-read every frame, so dragging the Softness
+ * slider retunes the in-flight animation (Spotlight precedent). Duration
+ * is the preset settle time unless `durationMs` overrides it — interrupted
+ * animations pass a shortened duration but still sample the full curve
+ * (progress * settle), so the endpoint is always reached exactly.
+ * Reduce-motion / animations-off jumps straight to s = 1 via
+ * runSpringTimeline. Transform/opacity only: what onFrame writes is the
+ * caller's business, but every caller here writes transforms/opacity.
+ */
+export function runPresetSpring(
+    actor: any,
+    name: SpringName,
+    onFrame: (s: number, elapsedMs: number) => void,
+    onComplete?: () => void,
+    opts?: { durationMs?: number },
+): ActiveAnimation {
+    const baseDur = springSettleMs(springParamsFor(name, getAnimationSoftness()));
+    const duration = Math.max(16, Math.round(opts?.durationMs ?? baseDur));
+    return runSpringTimeline(actor, duration, (_elapsedMs, progress) => {
+        if (!isActorAlive(actor)) return;
+        const s = springValue(
+            springParamsFor(name, getAnimationSoftness()), progress * baseDur);
+        onFrame(s, progress * baseDur);
+    }, () => {
+        if (isActorAlive(actor))
+            onFrame(1, baseDur);
+        onComplete?.();
+    });
+}
+
+export interface PanelSpringOptions {
+    /** Scale pivot; only applied when closedScale != 1. */
+    pivot?: [number, number];
+    /** Scale in the closed state (1 = opacity-only panel). */
+    closedScale?: number;
+    /**
+     * Explicit start captured by the caller before it had to cancel/reset
+     * the actor (top-bar BoxPointer, glass menu reopen). Without it, an
+     * opening panel with no active animation starts fresh from the closed
+     * state, and one interrupting an active animation continues from the
+     * actor's live opacity/scale.
+     */
+    startOpacity?: number;
+    startScale?: number;
+}
+
 // Menu-bar controls appear in place. Keep the lens fully computed while
-// fading its composite once, including during an interrupted close.
-function fadePanel(actor: any, opening: boolean, effects: any[], done?: () => void, expand = false): ActiveAnimation {
+// fading its composite once, including during an interrupted close. The
+// curve is a springTable preset (Softness-aware); opacity is mapped ahead
+// of the scale so the panel reads as present while the scale settles.
+function springPanel(
+    actor: any,
+    preset: SpringName,
+    opening: boolean,
+    effects: any[],
+    done?: () => void,
+    opts: PanelSpringOptions = {},
+): ActiveAnimation {
     if (!isActorAlive(actor)) {
         done?.();
         return { stop() {} };
     }
-    const fresh = opening && !activeByActor.has(actor);
-    const start = fresh ? 0 : actor.opacity;
-    const startScale = fresh ? 0.875 : actor.scale_x;
-    if (expand) {
-        actor.set_pivot_point(0.54, 0);
+    const closedScale = opts.closedScale ?? 1;
+    const interrupting = activeByActor.has(actor);
+    const fresh = opening && !interrupting && opts.startOpacity === undefined;
+    const startOpacity = opts.startOpacity ?? (fresh ? 0 : actor.opacity);
+    const startScale = opts.startScale ?? (fresh ? closedScale : actor.scale_x);
+    const endOpacity = opening ? 255 : 0;
+    const endScale = opening ? 1 : closedScale;
+    if (closedScale !== 1 || startScale !== 1) {
+        if (opts.pivot)
+            actor.set_pivot_point(opts.pivot[0], opts.pivot[1]);
         actor.set_scale(startScale, startScale);
     }
-    const end = opening ? 255 : 0;
-    actor.opacity = start;
+    actor.opacity = startOpacity;
     for (const fx of effects) {
         fx?.set_blur_mix?.(1);
         fx?.set_opacity_factor?.(1);
     }
-    const distance = Math.abs(end - start) / 255;
-    const duration = Math.max(16, Math.round(expand && opening
-        ? 174 * Math.sqrt(Math.max(distance, (1 - startScale) / 0.125))
-        : (opening ? 64 : 104) * distance));
-    return runSpringTimeline(actor, duration, (_, t) => {
-        if (expand) {
-            const scale = opening ? 1 - (1 - startScale) * (1 - t) ** 3 : startScale;
+    // Remaining travel drives the interrupted duration; a fresh start is
+    // the full settle. Opacity and scale distances are normalised to their
+    // full ranges and the larger one wins.
+    const opacityFrac = Math.abs(endOpacity - startOpacity) / 255;
+    const scaleRange = Math.abs(1 - closedScale);
+    const scaleFrac = scaleRange > 0.001
+        ? Math.abs(endScale - startScale) / scaleRange : 0;
+    const remaining = Math.max(opacityFrac, Math.min(1, scaleFrac));
+    const params = springParamsFor(preset, getAnimationSoftness());
+    const duration = springInterruptDurationMs(params, remaining);
+    return runPresetSpring(actor, preset, s => {
+        if (!isActorAlive(actor)) return;
+        if (closedScale !== 1 || startScale !== 1) {
+            const scale = startScale + (endScale - startScale) * s;
             actor.set_scale(scale, scale);
         }
-        const fade = expand && opening ? Math.min(1, t * 2.15) : t;
-        const progress = opening ? 1 - (1 - fade) ** 2 : t * t * (3 - 2 * t);
-        actor.opacity = Math.round(start + (end - start) * progress);
+        // Opacity leads the spring (full at s~0.55 opening, gone by s~0.8
+        // closing) so the settle tail is pure scale, never a lingering
+        // half-transparent panel blocking the completion callback's hide.
+        const fade = opening
+            ? Math.min(1, Math.max(0, s) * 1.8)
+            : Math.min(1, Math.max(0, s) * 1.25);
+        actor.opacity = Math.round(startOpacity + (endOpacity - startOpacity) * fade);
     }, () => {
-        if (isActorAlive(actor)) actor.opacity = end;
+        if (isActorAlive(actor)) {
+            actor.opacity = endOpacity;
+            if (closedScale !== 1 || startScale !== 1)
+                actor.set_scale(endScale, endScale);
+        }
         done?.();
-    });
+    }, { durationMs: duration });
 }
 
+/** Control Center: expands from the menu bar (pivot top, old 0.875 start). */
 export function animateControlCenterOpen(actor: any, effects: any[], done?: () => void): ActiveAnimation {
-    return fadePanel(actor, true, effects, done, true);
+    return springPanel(actor, 'ControlCenterOpen', true, effects, done,
+        { pivot: [0.54, 0], closedScale: 0.875 });
 }
 export function animateControlCenterClose(actor: any, effects: any[], done?: () => void): ActiveAnimation {
-    return fadePanel(actor, false, effects, done, true);
+    // Close shrinks only part-way (0.92) while dissolving — the full 0.875
+    // collapse read as the panel being sucked back into the menu bar.
+    return springPanel(actor, 'ControlCenterClose', false, effects, done,
+        { pivot: [0.54, 0], closedScale: 0.92 });
 }
+
+/** Plain popovers (panel popovers, Bluetooth card, Dock window picker). */
 export function animatePopoverOpen(actor: any, fx?: any): ActiveAnimation {
-    return fadePanel(actor, true, [fx]);
+    return springPanel(actor, 'PopoverSnap', true, [fx]);
 }
 export function animatePopoverClose(actor: any, fx?: any, done?: () => void): ActiveAnimation {
-    return fadePanel(actor, false, [fx], done);
+    return springPanel(actor, 'PopoverDissolve', false, [fx], done);
+}
+
+/**
+ * Menus (top-bar BoxPointer menus, glass context menus + submenus): pop
+ * from the anchor edge with a slight overshoot, dissolve on close. The
+ * caller picks the pivot from the placement (below-anchor menus grow from
+ * their top edge, Dock menus from their bottom edge, submenus sideways).
+ */
+export function animateMenuPopOpen(
+    actor: any, fx?: any, opts: PanelSpringOptions = {},
+): ActiveAnimation {
+    return springPanel(actor, 'MenuPop', true, [fx], undefined,
+        { closedScale: 0.96, ...opts });
+}
+export function animateMenuPopClose(
+    actor: any, fx?: any, done?: () => void, opts: PanelSpringOptions = {},
+): ActiveAnimation {
+    return springPanel(actor, 'PopoverDissolve', false, [fx], done,
+        { closedScale: 0.98, ...opts });
 }
 
 /**
@@ -168,7 +274,7 @@ export function animateNotificationSlideIn(actor: any, slideWidth = 370, onCompl
         onComplete?.();
         return { stop() {} };
     }
-    const baseDur = springDurationMs(SpringPreset.NotificationSlide);
+    const baseDur = springSettleMs(springParamsFor('NotificationSlide', getAnimationSoftness()));
     const curX = Number.isFinite(actor.translation_x) ? actor.translation_x : slideWidth;
     const isMidFlight = activeByActor.has(actor);
     const startX = isMidFlight ? curX : slideWidth;
@@ -183,7 +289,8 @@ export function animateNotificationSlideIn(actor: any, slideWidth = 370, onCompl
         dur,
         (_elapsedMs, progress) => {
             if (!isActorAlive(actor)) return;
-            const s = springEval(SpringPreset.NotificationSlide, progress * baseDur, 0);
+            const s = springValue(
+                springParamsFor('NotificationSlide', getAnimationSoftness()), progress * baseDur);
             actor.translation_x = startX * (1 - s);
             const opT = Math.min(1, progress * 3.2);
             actor.opacity = Math.round(startOp + (255 - startOp) * opT);
@@ -203,7 +310,7 @@ export function animateNotificationSlideOut(actor: any, slideWidth = 370, onComp
         onComplete?.();
         return { stop() {} };
     }
-    const baseDur = springDurationMs(SpringPreset.ControlCenterClose);
+    const baseDur = springSettleMs(springParamsFor('ControlCenterClose', getAnimationSoftness()));
     const curX = Number.isFinite(actor.translation_x) ? Math.max(0, Math.min(slideWidth, actor.translation_x)) : 0;
     const startOp = Number.isFinite(actor.opacity) ? actor.opacity : 255;
     const remFrac = Math.max(0.22, Math.min(1.0, (slideWidth - curX) / Math.max(1, slideWidth)));
@@ -214,7 +321,8 @@ export function animateNotificationSlideOut(actor: any, slideWidth = 370, onComp
         dur,
         (_elapsedMs, progress) => {
             if (!isActorAlive(actor)) return;
-            const s = Math.max(0, Math.min(1, springEval(SpringPreset.ControlCenterClose, progress * baseDur, 0)));
+            const s = Math.max(0, Math.min(1, springValue(
+                springParamsFor('ControlCenterClose', getAnimationSoftness()), progress * baseDur)));
             actor.translation_x = curX + (slideWidth - curX) * s;
             actor.opacity = Math.round(startOp * (1 - s * 0.94));
         },

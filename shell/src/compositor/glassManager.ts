@@ -19,6 +19,33 @@ interface ManagedGlass {
     effect: any;
     signals: Array<{ obj: any; id: number }>;
     pointerActive: boolean;
+    /** Explicit blur radius the surface asked for, before the tint multiplier. */
+    baseBlurRadius?: number;
+    /** Last scale factor pushed to the effect; allocation notifies are frequent. */
+    lastScale?: number;
+    /**
+     * Clarity/tint changed while the actor was unmapped and has not been
+     * pushed to the effect yet. Flushed on notify::mapped (attach surfaces)
+     * or on the next visible syncWindowGlass call (window surfaces).
+     */
+    clarityDirty?: boolean;
+    /** syncWindowGlass: last clip/radius/scale key pushed to the effect. */
+    windowKey?: string;
+    /** syncWindowGlass: last opacity factor pushed to the effect. */
+    windowOpacity?: number;
+}
+
+/**
+ * macOS 27 continuous glass tint -> backdrop blur multiplier, piecewise linear
+ * through the legacy preset points: ultra-clear (0) keeps the old clear 0.45x,
+ * the balanced default (0.35) is 1.0x, and fully tinted (1) reaches 1.9x
+ * (the old frosted step sat at 1.48x, i.e. tint ~0.75 maps to ~1.55x now).
+ */
+export function glassTintBlurMultiplier(tint: number): number {
+    const t = Math.max(0, Math.min(1, Number.isFinite(tint) ? tint : 0.35));
+    if (t <= 0.35)
+        return 0.45 + (1.0 - 0.45) * (t / 0.35);
+    return 1.0 + (1.9 - 1.0) * ((t - 0.35) / 0.65);
 }
 
 /**
@@ -29,9 +56,22 @@ export class SharedBackdropGroup {
     private _capture: any | null = null;
     private _parentActor: any;
     private _glass: GlassManager;
-    private _children = new Map<any, { effect: any; signals: Array<{ obj: any; id: number }> }>();
+    private _children = new Map<any, {
+        effect: any;
+        signals: Array<{ obj: any; id: number }>;
+        /** Last offset/scale pushed to the effect (damage-avoidance cache). */
+        offX?: number;
+        offY?: number;
+        scale?: number;
+    }>();
     private _syncSignals: Array<{ obj: any; id: number }> = [];
     private _baseBlur: number;
+    /** Last clarity key actually applied; identical re-applies are skipped. */
+    private _clarityKey: string | null = null;
+    /** Clarity change deferred while the parent was unmapped. */
+    private _pendingClarity: { mode: GlassClarityMode; tint?: number } | null = null;
+    private _lastMapped = false;
+    private _lastCaptureScale = 0;
 
     constructor(glass: GlassManager, parentActor: any, blurRadius = 12.0) {
         this._glass = glass;
@@ -53,13 +93,45 @@ export class SharedBackdropGroup {
         }
     }
 
-    public setClarity(mode: GlassClarityMode): void {
-        const mult = mode === GlassClarityMode.UltraClear ? 0.45
+    public setClarity(mode: GlassClarityMode, tint?: number): void {
+        const key = `${mode}/${tint ?? ''}`;
+        if (key === this._clarityKey && !this._pendingClarity)
+            return;
+        // Unmapped groups paint nothing; pushing setters now would queue
+        // repaints and invalidate the capture pyramid for a surface nobody
+        // sees (e.g. dragging the tint slider while NC is closed). Defer to
+        // the next mapped syncAll; children attach with current values.
+        if (isActorAlive(this._parentActor) && !this._parentActor.mapped) {
+            this._pendingClarity = { mode, tint };
+            return;
+        }
+        this._pendingClarity = null;
+        this._clarityKey = key;
+        const mult = tint !== undefined
+            ? glassTintBlurMultiplier(tint)
+            : mode === GlassClarityMode.UltraClear ? 0.45
             : mode === GlassClarityMode.Frosted ? 1.48 : 1.0;
         this._capture?.set_blur_radius?.(Math.max(2.0, this._baseBlur * mult));
         for (const entry of this._children.values()) {
             entry.effect?.set_clarity_mode?.(mode);
+            // Native continuous-tint setter (bridge); absent on older builds.
+            if (tint !== undefined)
+                entry.effect?.set_tint_amount?.(tint);
         }
+    }
+
+    /**
+     * Freeze/thaw the shared backdrop capture (mirrors the standalone
+     * GlassManager.setLiveInput). While frozen the native capture reuses
+     * its last pyramid instead of re-blitting every paint; thawing
+     * invalidates so the next paint recaptures the live backdrop.
+     */
+    public setLiveInput(live: boolean): void {
+        try {
+            this._capture?.set_live_input?.(live);
+            if (live)
+                this._capture?.invalidate?.();
+        } catch { /* ignore */ }
     }
 
     public get effects(): any[] {
@@ -81,6 +153,7 @@ export class SharedBackdropGroup {
 
         const scale = this._glass.scaleFactor();
         const effect = createGlassEffect(tier, cornerRadius, scale, this._glass.clarityMode());
+        effect.set_tint_amount?.(this._glass.effectiveTint());
         effect.set_paint_foreground?.(true);
         target.add_effect_with_name('xde-glass', effect);
 
@@ -113,15 +186,54 @@ export class SharedBackdropGroup {
             ox = tx - px;
             oy = ty - py;
         }
-        effect.set_scale_factor?.(this._glass.scaleFactor());
+        // Parent allocation notifies fire per frame during open/close morphs,
+        // but a capsule that moves with its parent keeps the same relative
+        // offset. Skip the GIR setter calls (and the C-side epsilon check /
+        // potential queue_repaint) when nothing actually changed.
+        const entry = this._children.get(target);
+        const scale = this._glass.scaleFactor();
+        if (entry && entry.offX === ox && entry.offY === oy && entry.scale === scale)
+            return;
+        if (entry) {
+            entry.offX = ox;
+            entry.offY = oy;
+            entry.scale = scale;
+        }
+        effect.set_scale_factor?.(scale);
         effect.set_shared_backdrop?.(this._capture, ox, oy);
     }
 
-    public syncAll(): void {
+    /**
+     * Re-sync child offsets after parent allocation/mapped changes.
+     *
+     * Damage note: this used to invalidate the capture pyramid on EVERY
+     * sync, which defeated the native partial-blit path (have_capture=false
+     * forces a full backdrop blit + full Kawase blur on the next paint).
+     * The native capture already recaptures correctly on its own: geometry
+     * changes fail its same-surface identity check, and backdrop changes
+     * arrive as redraw-clip damage that it blits partially. So only
+     * invalidate when the backdrop may have changed without damage reaching
+     * us — the unmapped->mapped transition — or when forced by
+     * GlassManager.invalidateAllCaches (overview enter/exit).
+     */
+    public syncAll(forceInvalidate = false): void {
         if (!isActorAlive(this._parentActor))
             return;
-        this._capture?.set_scale_factor?.(this._glass.scaleFactor());
-        this._capture?.invalidate?.();
+        const mapped = Boolean(this._parentActor.mapped);
+        if (mapped && this._pendingClarity) {
+            const pending = this._pendingClarity;
+            this.setClarity(pending.mode, pending.tint);
+        }
+        const scale = this._glass.scaleFactor();
+        if (scale !== this._lastCaptureScale) {
+            this._lastCaptureScale = scale;
+            this._capture?.set_scale_factor?.(scale);
+        }
+        // Forced invalidation while unmapped is redundant: the map
+        // transition below invalidates before the next paint anyway.
+        if (mapped && (forceInvalidate || !this._lastMapped))
+            this._capture?.invalidate?.();
+        this._lastMapped = mapped;
         for (const [target, entry] of this._children) {
             this._syncChild(target, entry.effect);
         }
@@ -174,10 +286,20 @@ export class GlassManager {
     private _sharedGroups = new Set<SharedBackdropGroup>();
     private _config: ConfigManager;
     private _unsubConfig: () => void;
+    /**
+     * Last clarity key pushed to surfaces. ConfigManager emits on EVERY key
+     * change (softness slider, dock toggles, ...), so without this guard
+     * dragging an unrelated slider re-pushed clarity setters to every glass
+     * surface per motion event. Surfaces attach with current values, so
+     * seeding the key from the initial config is safe.
+     */
+    private _clarityKey: string;
 
     constructor(config: ConfigManager) {
         this._config = config;
-        this._unsubConfig = config.onChange((cfg) => this._applyClarityToAll(cfg.glassClarityMode));
+        this._clarityKey = `${config.current.glassClarityMode}/${this.effectiveTint()}`;
+        this._unsubConfig = config.onChange((cfg) =>
+            this._applyClarityToAll(cfg.glassClarityMode, cfg.glassTint));
     }
 
     public scaleFactor(): number {
@@ -192,22 +314,55 @@ export class GlassManager {
         return this._config.current.glassClarityMode;
     }
 
+    /**
+     * Tint handed to the native effect. Reduce-transparency stays fully opaque
+     * (clarity mode Opaque + tint pinned to 1) regardless of the slider.
+     */
+    public effectiveTint(): number {
+        return this.clarityMode() === GlassClarityMode.Opaque
+            ? 1.0
+            : this._config.current.glassTint;
+    }
+
     public pointerSheenEnabled(): boolean {
         return false;
     }
 
-    private _applyClarityToAll(mode: GlassClarityMode): void {
+    private _applyClarityToEntry(entry: ManagedGlass, mode: GlassClarityMode, effective: number): void {
+        // Nearest legacy step still goes to the native clarity mode; the
+        // continuous value rides along for builds that support it.
+        entry.effect?.set_clarity_mode?.(mode);
+        entry.effect?.set_tint_amount?.(effective);
+        if (entry.baseBlurRadius !== undefined)
+            entry.effect?.set_blur_radius?.(Math.max(2.0,
+                entry.baseBlurRadius * glassTintBlurMultiplier(effective)));
+        entry.clarityDirty = false;
+    }
+
+    private _applyClarityToAll(mode: GlassClarityMode, tint: number): void {
+        const effective = mode === GlassClarityMode.Opaque ? 1.0 : tint;
+        const key = `${mode}/${effective}`;
+        if (key === this._clarityKey)
+            return;
+        this._clarityKey = key;
         for (const entry of this._surfaces.values()) {
-            entry.effect?.set_clarity_mode?.(mode);
+            // Unmapped surfaces (closed CC/NC/launcher/menus, minimized
+            // windows) paint nothing: defer instead of queueing repaints and
+            // invalidating pyramids nobody sees. Flushed when they map /
+            // next sync visible; see ManagedGlass.clarityDirty.
+            if (isActorAlive(entry.target) && entry.target.mapped)
+                this._applyClarityToEntry(entry, mode, effective);
+            else
+                entry.clarityDirty = true;
         }
         for (const grp of this._sharedGroups) {
-            grp.setClarity(mode);
+            grp.setClarity(mode, effective);
         }
     }
 
     public createSharedGroup(parentActor: any, blurRadius = 12.0): SharedBackdropGroup {
         const grp = new SharedBackdropGroup(this, parentActor, blurRadius);
-        grp.setClarity(this.clarityMode());
+        grp.setClarity(this.clarityMode(), this.effectiveTint());
         this._sharedGroups.add(grp);
         parentActor.connect('destroy', () => {
             this._sharedGroups.delete(grp);
@@ -220,14 +375,22 @@ export class GlassManager {
         return this._surfaces.get(target)?.effect ?? null;
     }
 
-    /** Actively invalidates every cached backdrop pyramid (e.g., on Overview enter/exit or monitor change). */
+    /**
+     * Actively invalidates cached backdrop pyramids (e.g., on Overview
+     * enter/exit or monitor change). Only mapped surfaces: invalidating a
+     * hidden surface just forces a full backdrop blit on its next show,
+     * while the damage clip that accompanies mapping already refreshes the
+     * region through the native partial-blit path (shared groups also
+     * invalidate on their unmapped->mapped transition in syncAll).
+     */
     public invalidateAllCaches(): void {
         for (const [actor, entry] of this._surfaces) {
             if (this._frozen.has(actor)) continue;
+            if (!isActorAlive(actor) || !actor.mapped) continue;
             try { entry.effect?.invalidate_cache?.(); } catch { /* ignore */ }
         }
         for (const grp of this._sharedGroups) {
-            try { grp.syncAll(); } catch { /* ignore */ }
+            try { grp.syncAll(true); } catch { /* ignore */ }
         }
     }
 
@@ -235,13 +398,21 @@ export class GlassManager {
 
     public setLiveInput(target: any, live: boolean): void {
         const fx = this._surfaces.get(target)?.effect;
-        if (!fx) return;
-        try {
-            fx.set_live_input?.(live);
-            if (live) this._frozen.delete(target);
-            else this._frozen.add(target);
-            if (live) fx.invalidate_cache?.();
-        } catch { /* ignore */ }
+        if (fx) {
+            try {
+                fx.set_live_input?.(live);
+                if (live) this._frozen.delete(target);
+                else this._frozen.add(target);
+                if (live) fx.invalidate_cache?.();
+            } catch { /* ignore */ }
+            return;
+        }
+        // Shared-backdrop parents (CC/NC roots) have no standalone surface;
+        // freeze/thaw their capture instead.
+        for (const grp of this._sharedGroups) {
+            if ((grp as any)._parentActor === target)
+                grp.setLiveInput(live);
+        }
     }
 
     public attach(target: any, opts: GlassOptions): any | null {
@@ -252,34 +423,45 @@ export class GlassManager {
 
         const scale = this.scaleFactor();
         const effect = createGlassEffect(opts.tier, opts.cornerRadius, scale, this.clarityMode());
+        effect.set_tint_amount?.(this.effectiveTint());
         effect.set_paint_foreground?.(opts.paintForeground ?? true);
 
         if (typeof effect.set_corners === 'function')
             effect.set_corners(opts.cornersTop ?? true, opts.cornersBottom ?? true);
         if (opts.blurRadiusOverride !== undefined && typeof effect.set_blur_radius === 'function')
-            effect.set_blur_radius(opts.blurRadiusOverride);
+            effect.set_blur_radius(Math.max(2.0,
+                opts.blurRadiusOverride * glassTintBlurMultiplier(this.effectiveTint())));
 
         target.add_effect_with_name('xde-glass', effect);
-
-        const signals: Array<{ obj: any; id: number }> = [];
-        const syncScale = () => {
-            if (!isActorAlive(target)) return;
-            effect.set_scale_factor?.(this.scaleFactor());
-        };
-        for (const sig of ['notify::mapped', 'notify::allocation']) {
-            try { signals.push({ obj: target, id: target.connect(sig, syncScale) }); } catch { /* ignore */ }
-        }
-        signals.push({
-            obj: target,
-            id: target.connect('destroy', () => this.detach(target, true)),
-        });
 
         const entry: ManagedGlass = {
             target,
             effect,
-            signals,
+            signals: [],
             pointerActive: false,
+            baseBlurRadius: opts.blurRadiusOverride,
+            lastScale: scale,
         };
+        const syncScale = () => {
+            if (!isActorAlive(target)) return;
+            // Allocation notifies fire per frame during morph animations;
+            // the scale factor only changes on monitor/scale changes.
+            const s = this.scaleFactor();
+            if (s !== entry.lastScale) {
+                entry.lastScale = s;
+                effect.set_scale_factor?.(s);
+            }
+            // Flush a clarity change that was deferred while unmapped.
+            if (entry.clarityDirty && target.mapped)
+                this._applyClarityToEntry(entry, this.clarityMode(), this.effectiveTint());
+        };
+        for (const sig of ['notify::mapped', 'notify::allocation']) {
+            try { entry.signals.push({ obj: target, id: target.connect(sig, syncScale) }); } catch { /* ignore */ }
+        }
+        entry.signals.push({
+            obj: target,
+            id: target.connect('destroy', () => this.detach(target, true)),
+        });
 
         target.add_style_class_name?.('xde-glass-surface');
         this._surfaces.set(target, entry);
@@ -306,13 +488,17 @@ export class GlassManager {
 
         let entry = this._surfaces.get(windowActor);
         if (!visible || clipW < 10 || clipH < 10 || Main.overview.visible) {
-            entry?.effect?.set_opacity_factor?.(0.0);
+            if (entry && entry.windowOpacity !== 0.0) {
+                entry.windowOpacity = 0.0;
+                entry.effect?.set_opacity_factor?.(0.0);
+            }
             return;
         }
 
         const scale = this.scaleFactor();
         if (!entry) {
             const effect = createGlassEffect(tier, cornerRadius, scale, this.clarityMode());
+            effect.set_tint_amount?.(this.effectiveTint());
             effect.set_paint_foreground?.(true);
 
             // Guarantee xde-glass runs BEFORE xde-rounded-corners so glass blits the Stage FB!
@@ -337,6 +523,19 @@ export class GlassManager {
             this._surfaces.set(windowActor, entry);
         }
 
+        // Window surfaces have no notify::mapped hook; flush a clarity
+        // change deferred while the window was minimized/unmapped here.
+        if (entry.clarityDirty)
+            this._applyClarityToEntry(entry, this.clarityMode(), this.effectiveTint());
+
+        // windowPolish re-syncs on focus/allocation/size events; when the
+        // geometry key is unchanged the four setters below would only hit
+        // the C-side epsilon guards. Skip the GIR calls entirely.
+        const key = `${clipX}/${clipY}/${clipW}/${clipH}/${cornerRadius}/${scale}`;
+        if (entry.windowKey === key && entry.windowOpacity === 1.0)
+            return;
+        entry.windowKey = key;
+        entry.windowOpacity = 1.0;
         entry.effect.set_opacity_factor?.(1.0);
         entry.effect.set_scale_factor?.(scale);
         entry.effect.set_corner_radius?.(cornerRadius);

@@ -25,6 +25,7 @@ XDE_SHARE="$dest/usr/local/share/xde"
 mkdir -p \
   "$XDE_SHARE/config/gtk-3.0" \
   "$XDE_SHARE/config/gtk-4.0" \
+  "$XDE_SHARE/config/qt/colors" \
   "$XDE_SHARE/icons" \
   "$XDE_SHARE/applications" \
   "$XDE_SHARE/dbus-1/services" \
@@ -38,11 +39,16 @@ install -m644 "$ROOT/themes/gtk/gtk3-light.css" "$XDE_SHARE/config/gtk-3.0/light
 install -m644 "$ROOT/themes/gtk/gtk4-light.css" "$XDE_SHARE/config/gtk-4.0/light.css"
 install -m644 "$ROOT/themes/gtk/gtk3-macos27.css" "$XDE_SHARE/config/gtk-3.0/gtk.css"
 install -m644 "$ROOT/themes/gtk/gtk4-macos27.css" "$XDE_SHARE/config/gtk-4.0/gtk.css"
+# Qt (qt5ct/qt6ct) colour schemes; xde-appearance-apply copies the active one
+# into the session runtime dir and generates the qtct config pointing at it.
+install -m644 "$ROOT/themes/qt/xde-dark.conf" "$XDE_SHARE/config/qt/colors/xde-dark.conf"
+install -m644 "$ROOT/themes/qt/xde-light.conf" "$XDE_SHARE/config/qt/colors/xde-light.conf"
 install -m644 "$ROOT/assets/icons/trash-empty.svg" "$XDE_SHARE/icons/trash-empty.svg"
 install -m644 "$ROOT/assets/icons/trash-full.svg" "$XDE_SHARE/icons/trash-full.svg"
 
 install -m755 "$ROOT/session/bin/xde-session-start" "$dest/usr/local/libexec/xde-session-start"
 install -m755 "$ROOT/session/bin/xde-gtk-launch" "$dest/usr/local/libexec/xde-gtk-launch"
+install -m755 "$ROOT/session/bin/xde-appearance-apply" "$dest/usr/local/libexec/xde-appearance-apply"
 install -m755 "$ROOT/session/bin/xde-brave-launch" "$dest/usr/local/libexec/xde-brave-launch"
 
 install -m644 "$ROOT/session/xde.desktop" "$dest/usr/share/wayland-sessions/xde.desktop"

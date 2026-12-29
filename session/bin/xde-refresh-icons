@@ -1,4 +1,11 @@
 #!/bin/bash
 set -eu
 style=$(gsettings get org.xde.desktop icon-style | tr -d "'")
-exec /usr/local/bin/xde-icons --sources /usr/local/share/xde/icons --style "$style" --prune-orphans
+# Tinted icons: fixed colour from icon-tint-color, empty follows the system
+# accent colour. Both keys may be missing on older installs — degrade to
+# empty (xde-icons then uses its built-in accent blue), never fail the unit.
+tint=$(gsettings get org.xde.desktop icon-tint-color 2>/dev/null | tr -d "'" || true)
+if [ -z "$tint" ]; then
+    tint=$(gsettings get org.gnome.desktop.interface accent-color 2>/dev/null | tr -d "'" || true)
+fi
+exec /usr/local/bin/xde-icons --sources /usr/local/share/xde/icons --style "$style" --tint-color "$tint" --prune-orphans

@@ -12,6 +12,7 @@ XdeGlassEffect *xde_glass_effect_new (int tier);
 
 void xde_glass_effect_set_tier (XdeGlassEffect *self, int tier);
 void xde_glass_effect_set_clarity_mode (XdeGlassEffect *self, int clarity);
+void xde_glass_effect_set_tint_amount (XdeGlassEffect *self, float amount);
 void xde_glass_effect_set_corner_radius (XdeGlassEffect *self, float radius);
 void xde_glass_effect_set_corners (XdeGlassEffect *self, gboolean top, gboolean bottom);
 void xde_glass_effect_set_blur_radius (XdeGlassEffect *self, float radius);

@@ -8,7 +8,9 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as SystemActions from 'resource:///org/gnome/shell/misc/systemActions.js';
 import { ConfigManager, MaterialTier, spawnManagedGtkApp } from '../core/config.js';
-import { createSpotlightEffect, SpringPreset, springDurationMs, springEval } from '../core/native.js';
+import { getAnimationSoftness } from '../core/animationPolicy.js';
+import { createSpotlightEffect } from '../core/native.js';
+import { springParamsFor, springSettleMs, springValue } from '../core/springTable.js';
 import { PowerProfilesClient } from '../core/powerProfiles.js';
 import { GlassManager } from '../compositor/glassManager.js';
 import { cancelActorMotion, runSpringTimeline } from '../compositor/motion.js';
@@ -24,6 +26,191 @@ interface SearchResult {
     activate: () => void;
 }
 
+/**
+ * Safe arithmetic evaluator for Spotlight's calculator row — a small
+ * recursive-descent parser, never eval(). Supports + - * / % ^ (right
+ * associative), parentheses, implicit multiplication (2pi, 2(3+1)), postfix
+ * factorial, constants pi/e/tau and common functions. Returns null for
+ * anything that is not a well-formed expression with at least one operator
+ * or function, so plain numbers and ordinary search text never hijack the
+ * results list.
+ */
+const CALC_FUNCTIONS: Record<string, (...args: number[]) => number> = {
+    sqrt: Math.sqrt,
+    abs: Math.abs,
+    round: Math.round,
+    floor: Math.floor,
+    ceil: Math.ceil,
+    sin: Math.sin,
+    cos: Math.cos,
+    tan: Math.tan,
+    asin: Math.asin,
+    acos: Math.acos,
+    atan: Math.atan,
+    ln: Math.log,
+    log: Math.log10,
+    log10: Math.log10,
+    log2: Math.log2,
+    exp: Math.exp,
+    min: Math.min,
+    max: Math.max,
+    pow: Math.pow,
+    hypot: Math.hypot,
+};
+const CALC_CONSTANTS: Record<string, number> = {
+    pi: Math.PI,
+    e: Math.E,
+    tau: Math.PI * 2,
+};
+
+export function evaluateCalcExpression(rawInput: string): number | null {
+    const input = rawInput.trim().replace(/=$/, '').trim()
+        .replace(/×/g, '*').replace(/÷/g, '/').replace(/−/g, '-')
+        .replace(/(\d),(?=\d{3}(\D|$))/g, '$1'); // thousands separators, not arg commas
+    if (!input || input.length > 120)
+        return null;
+    // Must look like maths, not a search term: an operator, parenthesis,
+    // factorial, or a known function/constant next to something else.
+    if (!/[+\-*/%^()!]/.test(input) &&
+        !Object.keys(CALC_FUNCTIONS).some(f => input.toLowerCase().includes(f)) &&
+        !/\d\s*(pi|tau)\b/i.test(input))
+        return null;
+    if (/[^0-9a-zA-Z.+\-*/%^(),!\s]/.test(input))
+        return null;
+
+    type Tok = { kind: 'num'; value: number } | { kind: 'ident'; value: string } | { kind: 'op'; value: string };
+    const toks: Tok[] = [];
+    let i = 0;
+    while (i < input.length) {
+        const c = input[i];
+        if (/\s/.test(c)) { i++; continue; }
+        if (/[0-9.]/.test(c)) {
+            const m = /^[0-9]*\.?[0-9]+(?:[eE][+-]?[0-9]+)?/.exec(input.slice(i));
+            if (!m) return null;
+            toks.push({ kind: 'num', value: Number(m[0]) });
+            i += m[0].length;
+            continue;
+        }
+        if (/[a-zA-Z]/.test(c)) {
+            const m = /^[a-zA-Z][a-zA-Z0-9]*/.exec(input.slice(i))!;
+            toks.push({ kind: 'ident', value: m[0].toLowerCase() });
+            i += m[0].length;
+            continue;
+        }
+        if ('+-*/%^(),!'.includes(c)) {
+            toks.push({ kind: 'op', value: c });
+            i++;
+            continue;
+        }
+        return null;
+    }
+    if (!toks.length)
+        return null;
+
+    let pos = 0;
+    const peek = (): Tok | undefined => toks[pos];
+    const isOp = (v: string): boolean => {
+        const t = peek();
+        return t?.kind === 'op' && t.value === v;
+    };
+    const eatOp = (v: string): boolean => {
+        if (!isOp(v)) return false;
+        pos++;
+        return true;
+    };
+
+    const parseExpr = (): number => {
+        let v = parseTerm();
+        for (;;) {
+            if (eatOp('+')) v += parseTerm();
+            else if (eatOp('-')) v -= parseTerm();
+            else return v;
+        }
+    };
+    const parseTerm = (): number => {
+        let v = parseUnary();
+        for (;;) {
+            if (eatOp('*')) v *= parseUnary();
+            else if (eatOp('/')) v /= parseUnary();
+            else if (eatOp('%')) v %= parseUnary();
+            else if (isOp('(') || peek()?.kind === 'ident') v *= parseUnary(); // implicit multiplication
+            else return v;
+        }
+    };
+    const parseUnary = (): number => {
+        if (eatOp('-')) return -parseUnary();
+        if (eatOp('+')) return parseUnary();
+        return parsePower();
+    };
+    const parsePower = (): number => {
+        const base = parsePostfix();
+        if (eatOp('^'))
+            return Math.pow(base, parseUnary()); // right-associative, allows 2^-3
+        return base;
+    };
+    const parsePostfix = (): number => {
+        let v = parsePrimary();
+        while (eatOp('!')) {
+            if (!Number.isInteger(v) || v < 0 || v > 170)
+                throw new Error('factorial domain');
+            let r = 1;
+            for (let k = 2; k <= v; k++) r *= k;
+            v = r;
+        }
+        return v;
+    };
+    const parsePrimary = (): number => {
+        const t = peek();
+        if (!t)
+            throw new Error('unexpected end');
+        if (t.kind === 'num') {
+            pos++;
+            return t.value;
+        }
+        if (t.kind === 'ident') {
+            pos++;
+            if (eatOp('(')) {
+                const fn = CALC_FUNCTIONS[t.value];
+                if (!fn)
+                    throw new Error(`unknown function ${t.value}`);
+                const args: number[] = [parseExpr()];
+                while (eatOp(','))
+                    args.push(parseExpr());
+                if (!eatOp(')'))
+                    throw new Error('missing )');
+                return fn(...args);
+            }
+            const c = CALC_CONSTANTS[t.value];
+            if (c === undefined)
+                throw new Error(`unknown name ${t.value}`);
+            return c;
+        }
+        if (eatOp('(')) {
+            const v = parseExpr();
+            if (!eatOp(')'))
+                throw new Error('missing )');
+            return v;
+        }
+        throw new Error('unexpected token');
+    };
+
+    try {
+        const value = parseExpr();
+        if (pos !== toks.length || !Number.isFinite(value))
+            return null;
+        return value;
+    } catch {
+        return null;
+    }
+}
+
+export function formatCalcResult(value: number): string {
+    if (Number.isInteger(value) && Math.abs(value) < 1e15)
+        return String(value);
+    // 12 significant digits, trailing noise trimmed (0.1+0.2 -> 0.3).
+    return String(parseFloat(value.toPrecision(12)));
+}
+
 const STAGE_W = 776;
 const STAGE_H = 74;
 const PILL_W = 496;
@@ -35,8 +222,8 @@ const BUBBLE_GAP = 10;
  * macOS 27 Floating Spotlight Search Pill + 4 Liquid-Detaching Circular Action Bubbles
  * (`Apps`, `Files`, `Actions`, `Clipboard`).
  *
- * Driven by our single-draw-call WGSL metaball shader (`Xde.SpotlightEffect`) and Rust
- * `SpringPreset.SpotlightFan` — faithfully reproducing `60fps_spotlight_fan.jpg` where
+ * Driven by our single-draw-call WGSL metaball shader (`Xde.SpotlightEffect`) and the
+ * `SpotlightFan` spring (core/springTable.ts) — faithfully reproducing `60fps_spotlight_fan.jpg` where
  * the search pill shifts left as 4 crystal bubbles stretch and detach from its right cap!
  *
  * Keybinding: `<Alt>space` (keeps `<Super>space` completely untouched for Rime IME!).
@@ -314,7 +501,8 @@ export class XdeSpotlight {
 
         // Stage 2 (42..300ms): pill shifts left while 4 bubbles peel out from right cap!
         const tFan = Math.max(0, elapsedMs - 40);
-        const sPill = springEval(SpringPreset.SpotlightFan, tFan, 0);
+        const fanParams = springParamsFor('SpotlightFan', getAnimationSoftness());
+        const sPill = springValue(fanParams, tFan);
         const pillCx = pillCenterStart + (pillCenterEnd - pillCenterStart) * sPill;
         const pillRightEdge = pillCx + PILL_W * 0.5;
 
@@ -330,7 +518,7 @@ export class XdeSpotlight {
         for (let i = 0; i < 4; i++) {
             const stagger = i * 24;
             const ti = Math.max(0, tFan - stagger);
-            const si = springEval(SpringPreset.SpotlightFan, ti, 0);
+            const si = springValue(fanParams, ti);
             const startX = pillRightEdge - BUBBLE_R * 0.85;
             const curX = startX + (bubbleTargets[i] - startX) * si;
             const curR = BUBBLE_R * Math.max(0, Math.min(1.03, si * 1.15));
@@ -377,9 +565,9 @@ export class XdeSpotlight {
             { title: 'Performance Power Mode', subtitle: 'Action · ROG Power Profile', iconName: 'power-profile-performance-symbolic', activate: () => this._power.setProfile('performance') },
             { title: 'Balanced Power Mode', subtitle: 'Action · ROG Power Profile', iconName: 'power-profile-balanced-symbolic', activate: () => this._power.setProfile('balanced') },
             { title: 'Power Saver Mode', subtitle: 'Action · ROG Power Profile', iconName: 'power-profile-power-saver-symbolic', activate: () => this._power.setProfile('power-saver') },
-            { title: 'Glass Clarity: Ultra Clear', subtitle: 'Action · Yadokari Carved-Center Crystal', iconName: 'applications-graphics-symbolic', activate: () => this._config.setClarity('clear') },
-            { title: 'Glass Clarity: Balanced Clear', subtitle: 'Action · Adaptive macOS 27 Default', iconName: 'applications-graphics-symbolic', activate: () => this._config.setClarity('balanced') },
-            { title: 'Glass Clarity: Frosted', subtitle: 'Action · High Contrast Frosted Glass', iconName: 'applications-graphics-symbolic', activate: () => this._config.setClarity('frosted') },
+            { title: 'Liquid Glass: Clear', subtitle: 'Action · Ultra-Clear Tint', iconName: 'applications-graphics-symbolic', activate: () => this._config.setGlassTint(0.05) },
+            { title: 'Liquid Glass: Balanced', subtitle: 'Action · macOS 27 Default Tint', iconName: 'applications-graphics-symbolic', activate: () => this._config.setGlassTint(0.35) },
+            { title: 'Liquid Glass: Tinted', subtitle: 'Action · Fully Tinted Glass', iconName: 'applications-graphics-symbolic', activate: () => this._config.setGlassTint(0.75) },
             { title: 'System Settings', subtitle: 'Action · GNOME Control Center', iconName: 'preferences-system-symbolic', activate: () => spawnManagedGtkApp('gnome-control-center') },
             { title: 'Lock Screen', subtitle: 'Action · Security', iconName: 'system-lock-screen-symbolic', activate: () => Main.screenShield?.lock(true) },
             { title: 'Sleep', subtitle: 'Action · Suspend System', iconName: 'weather-clear-night-symbolic', activate: () => sys.activateSuspend() },
@@ -416,6 +604,179 @@ export class XdeSpotlight {
             if (out.length >= 8) break;
         }
         return out;
+    }
+
+
+    // ---- Tracker / LocalSearch file index (async, with directory fallback) ----
+
+    private _trackerConn: any = null;
+    private _trackerConnTried = false;
+    private _trackerGen = 0;
+    private _trackerQuery = '';
+    private _trackerResults: SearchResult[] | null = null;
+    private _trackerCancellable: any = null;
+
+    /**
+     * Lazily opens a TinySPARQL bus connection to the file indexer. GNOME 47+
+     * renamed Tracker to LocalSearch (`org.freedesktop.LocalSearch3`, GIR
+     * `Tsparql`); older systems expose `org.freedesktop.Tracker3.Miner.Files`
+     * (GIR `Tracker`), Tracker2 before that. Any failure leaves the
+     * three-directory enumeration as the file source.
+     */
+    private async _getTrackerConnection(): Promise<any> {
+        if (this._trackerConnTried)
+            return this._trackerConn;
+        this._trackerConnTried = true;
+        for (const modName of ['gi://Tsparql?version=3.0', 'gi://Tracker?version=3.0']) {
+            let ns: any;
+            try {
+                ns = (await import(modName)).default;
+            } catch {
+                continue;
+            }
+            for (const busName of [
+                'org.freedesktop.LocalSearch3',
+                'org.freedesktop.Tracker3.Miner.Files',
+                'org.freedesktop.Tracker2.Miner.Files',
+            ]) {
+                // bus_new signature grew an object-path argument over versions;
+                // try the spellings in order, all failures are non-fatal.
+                for (const args of [[busName, null, null], [busName, null], [busName]]) {
+                    try {
+                        this._trackerConn = ns.SparqlConnection.bus_new(...args);
+                        if (this._trackerConn)
+                            return this._trackerConn;
+                    } catch { /* next spelling / bus name */ }
+                }
+            }
+        }
+        return null;
+    }
+
+    private _trackerFileResult(url: string, name: string, mime: string): SearchResult {
+        const home = GLib.get_home_dir();
+        let subtitle = url;
+        try {
+            const path = Gio.File.new_for_uri(url).get_path() ?? url;
+            const parent = GLib.path_get_dirname(path);
+            subtitle = parent.startsWith(home) ? `~${parent.slice(home.length)}` : parent;
+        } catch { /* keep the URI as subtitle */ }
+        let iconWidget: any = undefined;
+        try {
+            if (mime)
+                iconWidget = new St.Icon({ gicon: Gio.content_type_get_icon(mime), icon_size: 20 });
+        } catch { /* generic icon below */ }
+        return {
+            title: name || url.split('/').pop() || url,
+            subtitle,
+            iconName: mime === 'inode/directory' ? 'folder-symbolic' : 'text-x-generic-symbolic',
+            iconWidget,
+            activate: () => {
+                try { Gio.AppInfo.launch_default_for_uri(url, null); } catch { /* ignore */ }
+            },
+        };
+    }
+
+    /**
+     * Full-text + filename-substring SPARQL over the index. Fully async with a
+     * hard timeout; stale generations are discarded, and any error simply
+     * keeps the fallback enumeration already on screen.
+     */
+    private async _queryTracker(q: string, gen: number): Promise<void> {
+        const conn = await this._getTrackerConnection();
+        if (!conn || gen !== this._trackerGen)
+            return;
+        const escape = (t: string) => t.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+        const terms = q.split(/\s+/).filter(t => t.length >= 2);
+        if (!terms.length)
+            return;
+        const fts = escape(terms.map(t => `${t}*`).join(' '));
+        const sparql = `
+            SELECT DISTINCT ?url ?name ?mime ?mtime WHERE {
+              GRAPH tracker:FileSystem {
+                { ?f a nfo:FileDataObject ; nie:url ?url ; nfo:fileName ?name .
+                  ?f fts:match "${fts}" }
+                UNION
+                { ?f a nfo:FileDataObject ; nie:url ?url ; nfo:fileName ?name .
+                  FILTER(CONTAINS(LCASE(?name), "${escape(q)}")) }
+                OPTIONAL { ?f nie:mimeType ?mime }
+                OPTIONAL { ?f nfo:fileLastModified ?mtime }
+              }
+            } ORDER BY DESC(?mtime) LIMIT 8`;
+
+        this._trackerCancellable?.cancel();
+        const cancellable = new Gio.Cancellable();
+        this._trackerCancellable = cancellable;
+        const timeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1500, () => {
+            cancellable.cancel();
+            return GLib.SOURCE_REMOVE;
+        });
+        try {
+            const cursor: any = await new Promise((resolve, reject) => {
+                conn.query_async(sparql, cancellable, (_src: any, res: any) => {
+                    try { resolve(conn.query_finish(res)); }
+                    catch (e) { reject(e); }
+                });
+            });
+            const results: SearchResult[] = [];
+            for (;;) {
+                const hasRow: boolean = await new Promise((resolve, reject) => {
+                    cursor.next_async(cancellable, (_src: any, res: any) => {
+                        try { resolve(Boolean(cursor.next_finish(res))); }
+                        catch (e) { reject(e); }
+                    });
+                });
+                if (!hasRow)
+                    break;
+                // GJS returns [string, length] for get_string's out-param.
+                const col = (idx: number): string => {
+                    const v = cursor.get_string(idx);
+                    return String((Array.isArray(v) ? v[0] : v) ?? '');
+                };
+                const url = col(0);
+                const name = col(1);
+                const mime = col(2);
+                if (url)
+                    results.push(this._trackerFileResult(String(url), String(name ?? ''), String(mime ?? '')));
+                if (results.length >= 8)
+                    break;
+            }
+            try { cursor.close(); } catch { /* ignore */ }
+            if (gen !== this._trackerGen || !this._isOpen)
+                return;
+            this._trackerQuery = q;
+            this._trackerResults = results;
+            this._refreshResults(true);
+        } catch {
+            // Timeout / no indexer / SPARQL dialect mismatch: the fallback
+            // enumeration stays. Remember the query so we do not retry-loop.
+            if (gen === this._trackerGen) {
+                this._trackerQuery = q;
+                this._trackerResults = null;
+            }
+        } finally {
+            GLib.source_remove(timeoutId);
+            if (this._trackerCancellable === cancellable)
+                this._trackerCancellable = null;
+        }
+    }
+
+    /**
+     * File results for the current query: index hits first, then any
+     * three-directory fallback entries the index did not already return
+     * (covers unindexed locations and sub-3-char terms FTS cannot match).
+     */
+    private _collectFilesMerged(q: string, limit: number): SearchResult[] {
+        const fallback = this._collectFiles(q);
+        if (this._trackerQuery !== q || !this._trackerResults?.length)
+            return fallback.slice(0, limit);
+        const seen = new Set(this._trackerResults.map(r => `${r.title}\n${r.subtitle}`));
+        const merged = [...this._trackerResults];
+        for (const r of fallback) {
+            if (!seen.has(`${r.title}\n${r.subtitle}`))
+                merged.push(r);
+        }
+        return merged.slice(0, limit);
     }
 
     private _collectApps(q: string): SearchResult[] {
@@ -461,31 +822,59 @@ export class XdeSpotlight {
         if (this._isOpen) this._refreshResults();
     }
 
-    private _refreshResults(): void {
+    private _refreshResults(preserveSelection = false): void {
         if (!this._resultsBox || !this._resultsCard) return;
+        const prevSelected = this._selectedIdx;
         this._resultsBox.destroy_all_children();
         this._resultRows = [];
 
-        const q = (this._entry?.text ?? '').trim().toLowerCase();
+        const rawQ = (this._entry?.text ?? '').trim();
+        const q = rawQ.toLowerCase();
         if (this._mode === 'all' && !q) {
             this._results = [];
             this._resultsCard.visible = false;
             return;
         }
 
+        // Calculator: a well-formed arithmetic expression pins its result on
+        // top (macOS Spotlight behaviour); Enter copies it to the clipboard.
+        const calcValue = this._mode === 'all' ? evaluateCalcExpression(rawQ) : null;
+        const calcResult: SearchResult[] = calcValue === null ? [] : [{
+            title: formatCalcResult(calcValue),
+            subtitle: `${rawQ.replace(/=$/, '').trim()} = · Press Enter to copy`,
+            iconName: 'accessories-calculator-symbolic',
+            activate: () => {
+                try {
+                    St.Clipboard.get_default().set_text(
+                        St.ClipboardType.CLIPBOARD, formatCalcResult(calcValue));
+                } catch { /* ignore */ }
+            },
+        }];
+
         if (this._mode === 'apps') this._results = this._collectApps(q);
-        else if (this._mode === 'files') this._results = this._collectFiles(q);
+        else if (this._mode === 'files') this._results = this._collectFilesMerged(q, 8);
         else if (this._mode === 'actions') this._results = this._collectActions(q);
         else if (this._mode === 'clipboard') this._results = this._collectClipboard(q);
         else {
             this._results = [
+                ...calcResult,
                 ...this._collectApps(q).slice(0, 4),
                 ...this._collectActions(q).slice(0, 2),
-                ...this._collectFiles(q).slice(0, 2),
+                ...this._collectFilesMerged(q, 3),
             ];
         }
 
-        this._selectedIdx = 0;
+        // Index search runs async behind the instant fallback results; when it
+        // lands it re-renders with selection preserved (see _queryTracker).
+        if ((this._mode === 'all' || this._mode === 'files') && q.length >= 2 &&
+            this._trackerQuery !== q) {
+            const gen = ++this._trackerGen;
+            void this._queryTracker(q, gen);
+        }
+
+        this._selectedIdx = preserveSelection
+            ? Math.max(0, Math.min(prevSelected, this._results.length - 1))
+            : 0;
         if (this._results.length === 0) {
             this._resultsBox.add_child(new St.Label({
                 text: this._mode === 'clipboard' ? 'Clipboard history is empty' : 'No matching results',
@@ -498,7 +887,7 @@ export class XdeSpotlight {
         for (let i = 0; i < this._results.length; i++) {
             const item = this._results[i];
             const row = new St.Button({
-                style_class: i === 0 ? 'xde-spotlight-row selected' : 'xde-spotlight-row',
+                style_class: i === this._selectedIdx ? 'xde-spotlight-row selected' : 'xde-spotlight-row',
                 reactive: true,
                 x_expand: true,
                 x_align: Clutter.ActorAlign.FILL,
@@ -612,7 +1001,8 @@ export class XdeSpotlight {
             this._grab = null;
         }
 
-        const fanDur = springDurationMs(SpringPreset.SpotlightFan) + 70;
+        const fanDur = springSettleMs(
+            springParamsFor('SpotlightFan', getAnimationSoftness())) + 70;
         runSpringTimeline(
             this._barGroup,
             fanDur,
@@ -625,6 +1015,9 @@ export class XdeSpotlight {
     public close(): void {
         if (!this._isOpen || !this._overlay) return;
         this._isOpen = false;
+        this._trackerGen++;
+        this._trackerCancellable?.cancel();
+        this._trackerCancellable = null;
         if (this._grab) {
             try { Main.popModal(this._grab); } catch { /* ignore */ }
             this._grab = null;
@@ -656,6 +1049,9 @@ export class XdeSpotlight {
     }
 
     public destroy(): void {
+        this._trackerGen++;
+        this._trackerCancellable?.cancel();
+        this._trackerCancellable = null;
         this._unsubConfig();
         cancelActorMotion(this._barGroup);
         if (this._keybindingRegistered && Main.wm?.removeKeybinding) {

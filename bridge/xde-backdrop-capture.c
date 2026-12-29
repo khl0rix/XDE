@@ -34,12 +34,24 @@ xde_backdrop_capture_paint_node (ClutterEffect           *effect,
     if (source_fb && ctx && bw > 1.0f && bh > 1.0f) {
         XdeBlitGeometry geom;
         if (xde_compute_blit_geometry (source_fb, bw, bh, &geom)) {
-            float rscale = clutter_actor_get_resource_scale (actor);
-            float phys_scale = MAX (MAX (1.0f, self->scale_factor), MAX (1.0f, rscale));
-            XdeKawaseConfig kcfg = xde_kawase_compute (self->blur_radius * phys_scale);
-            if (xde_pyramid_ensure (&self->pyr, ctx, geom.phys_w, geom.phys_h, kcfg.passes)) {
-                xde_pyramid_capture_and_blur (&self->pyr, source_fb, paint_context,
-                                              &geom, kcfg.passes, kcfg.blend);
+            /* Frozen input (set_live_input FALSE, e.g. overview transitions):
+             * reuse the last pyramid instead of re-blitting + re-blurring on
+             * every paint. Mirrors the standalone glass effect's reuse_frozen
+             * condition. NOTE: not compiled on the dev machine (no Mutter
+             * headers); verify on the GNOME 50 target. */
+            gboolean reuse_frozen = !self->live_input &&
+                                    self->pyr.have_capture &&
+                                    self->pyr.down[0].texture != NULL &&
+                                    ABS (self->pyr.last_phys_w - geom.phys_w) <= 1 &&
+                                    ABS (self->pyr.last_phys_h - geom.phys_h) <= 1;
+            if (!reuse_frozen) {
+                float rscale = clutter_actor_get_resource_scale (actor);
+                float phys_scale = MAX (MAX (1.0f, self->scale_factor), MAX (1.0f, rscale));
+                XdeKawaseConfig kcfg = xde_kawase_compute (self->blur_radius * phys_scale);
+                if (xde_pyramid_ensure (&self->pyr, ctx, geom.phys_w, geom.phys_h, kcfg.passes)) {
+                    xde_pyramid_capture_and_blur (&self->pyr, source_fb, paint_context,
+                                                  &geom, kcfg.passes, kcfg.blend);
+                }
             }
         }
     }
@@ -116,7 +128,14 @@ void
 xde_backdrop_capture_set_live_input (XdeBackdropCapture *self, gboolean live)
 {
     g_return_if_fail (XDE_IS_BACKDROP_CAPTURE (self));
+    gboolean was_live = self->live_input;
     self->live_input = live;
+    /* Thawing: the frozen pyramid no longer matches the live backdrop. */
+    if (live && !was_live) {
+        xde_pyramid_invalidate (&self->pyr);
+        if (clutter_actor_meta_get_actor (CLUTTER_ACTOR_META (self)) != NULL)
+            clutter_effect_queue_repaint (CLUTTER_EFFECT (self));
+    }
 }
 
 void

@@ -1,5 +1,6 @@
-import { metrics } from "../core/metrics.js";
-import { animationsEnabled } from '../core/animationPolicy.js';
+import { animationsEnabled, getAnimationSoftness } from '../core/animationPolicy.js';
+import { springInterruptDurationMs, springParamsFor } from '../core/springTable.js';
+import { cancelActorMotion, runPresetSpring } from './motion.js';
 import GLib from 'gi://GLib';
 import { easeInOut, settle } from './timing.js';
 import Clutter from 'gi://Clutter';
@@ -106,6 +107,7 @@ export class WindowPolish {
     private _origPrepareAnimInfo: any = null;
     private _origSizeChangedWindow: any = null;
     private _activeSnapshots = new Set<any>();
+    private _radiusOverrides = new WeakMap<any, number>();
     private _activeLamps = new Map<any, ActiveLampWarp>();
     public _lastLampDiag = 'none';
     public _lastLampTarget: {
@@ -181,6 +183,17 @@ export class WindowPolish {
     public getMinimizedSnapshot(win: any): MinimizedSnapshot | null {
         if (!win) return null;
         return this._minimizedSnapshots.get(win) ?? null;
+    }
+
+    /** Corner-radius override for animated full-screen transitions. */
+    public setCornerRadiusOverride(win: any, radius: number | null): void {
+        if (radius === null)
+            this._radiusOverrides.delete(win);
+        else
+            this._radiusOverrides.set(win, Math.max(0, radius));
+        const rec = this._tracked.get(win);
+        if (rec)
+            this._syncWindow(rec);
     }
 
     public releaseMinimizedSnapshot(win: any): void {
@@ -296,7 +309,8 @@ export class WindowPolish {
             const self = this;
 
             wm._shouldAnimateActor = function (actor: any, types: any) {
-                // Suppress stock GNOME map scale-in (XDE owns crisp 160ms in-place fade-in)
+                // Suppress stock GNOME map scale-in (XDE owns the WindowOpen
+                // spring in the map handler below — never both)
                 if (
                     Array.isArray(types) &&
                     types.length === 3 &&
@@ -317,7 +331,16 @@ export class WindowPolish {
             };
         }
 
-        // Crisp in-place 160ms pure-opacity fade-in + ensure late-attached actors get rounded corners!
+        // WindowOpen spring (0.42/0.72, Softness-aware) + ensure
+        // late-attached actors get rounded corners. Stock GNOME map
+        // animation is suppressed above, so this is the only open
+        // animation. Transform/opacity only; the shadow actor binds to
+        // pivot/scale/translation/opacity, so it tracks the spring.
+        // Client popup menus (POPUP_MENU/DROPDOWN_MENU) are deliberately
+        // NOT animated here: the client owns those surfaces and may run
+        // its own popover animation inside the buffer, with no signal to
+        // tell — scaling them would double-animate. XDE-owned menus get
+        // MenuPop in glassMenu/topBar instead.
         this._wmSignals.push({
             obj: global.window_manager,
             id: global.window_manager.connect('map', (_shellwm: any, actor: any) => {
@@ -331,26 +354,68 @@ export class WindowPolish {
                     if (pop) this._checkPopupBlur(pop);
                 }
 
-                if (!animationsEnabled() || !this._isEligibleWindow(actor))
+                if (!this._isEligibleWindow(actor))
+                    return;
+                // The magic lamp owns the actor while it flies; a map
+                // spring on top would double-animate the unminimize.
+                if (this._activeLamps.has(actor))
                     return;
                 trackActor(actor);
                 actor.remove_all_transitions();
+                if (!animationsEnabled()) {
+                    cancelActorMotion(actor);
+                    actor.set({
+                        scale_x: 1.0,
+                        scale_y: 1.0,
+                        translation_x: 0,
+                        translation_y: 0,
+                        opacity: 255,
+                    });
+                    actor.set_pivot_point(0, 0);
+                    return;
+                }
+                // A re-map mid-spring (workspace switch back, unminimize
+                // without the lamp) continues from the live transform
+                // instead of restarting from the closed state.
+                const startScale = Math.min(1, Math.max(0.9, actor.scale_x || 1));
+                const startTy = Math.max(0, Math.min(12, actor.translation_y || 0));
+                const startOpacity = Math.max(0, Math.min(255, actor.opacity ?? 255));
+                const fresh = startScale >= 0.999 && startOpacity >= 250;
+                // Full-screen windows fade only: scaling one would pull
+                // its edges in from the screen bezel.
+                const fullscreen = Boolean(win?.is_fullscreen?.());
+                const fromScale = fullscreen ? 1 : fresh ? 0.94 : startScale;
+                const fromTy = fullscreen ? 0 : fresh ? 10 : startTy;
+                const fromOpacity = fresh ? 0 : startOpacity;
+                actor.set_pivot_point(0.5, 0.5);
                 actor.set({
-                    scale_x: 1.0,
-                    scale_y: 1.0,
+                    scale_x: fromScale,
+                    scale_y: fromScale,
                     translation_x: 0,
-                    translation_y: 0,
-                    opacity: 0,
+                    translation_y: fromTy,
+                    opacity: fromOpacity,
                 });
-                actor.ease({
-                    opacity: 255,
-                    duration: 160,
-                    mode: settle,
-                    onStopped: () => {
-                        if (isActorAlive(actor))
-                            actor.opacity = 255;
-                    },
-                });
+                const remaining = Math.max(
+                    (255 - fromOpacity) / 255,
+                    Math.min(1, (1 - fromScale) / 0.06),
+                );
+                const duration = springInterruptDurationMs(
+                    springParamsFor('WindowOpen', getAnimationSoftness()), remaining);
+                runPresetSpring(actor, 'WindowOpen', s => {
+                    if (!isActorAlive(actor)) return;
+                    const scale = fromScale + (1 - fromScale) * s;
+                    actor.set_scale(scale, scale);
+                    actor.translation_y = fromTy * (1 - s);
+                    actor.opacity = Math.round(
+                        fromOpacity + (255 - fromOpacity) * Math.min(1, Math.max(0, s) * 1.7));
+                }, () => {
+                    if (isActorAlive(actor)) {
+                        actor.set({ scale_x: 1.0, scale_y: 1.0, translation_y: 0, opacity: 255 });
+                        // Restore the stock pivot: Mutter's size-changed
+                        // morph math assumes (0,0), ours needed centre.
+                        actor.set_pivot_point(0, 0);
+                    }
+                }, { durationMs: duration });
             }),
         });
     }
@@ -364,14 +429,19 @@ export class WindowPolish {
                 try { win.disconnect(id); } catch { /* ignore */ }
                 const actor = win.get_compositor_private?.();
                 if (!isActorAlive(actor) || !actor.mapped || win.minimized) return;
-                if (this._isEligibleWindow(actor) || this._isWaylandAppPopup(win))
-                    this._dissolveWindowSnapshot(actor);
+                // Closing interrupts any in-flight WindowOpen spring; the
+                // snapshot card below takes over from the live transform.
+                cancelActorMotion(actor);
+                if (this._isEligibleWindow(actor))
+                    this._dissolveWindowSnapshot(actor, 'WindowClose');
+                else if (this._isWaylandAppPopup(win))
+                    this._dissolveWindowSnapshot(actor, 'PopoverDissolve');
             });
             this._exitTracked.set(win, id);
         } catch { /* ignore */ }
     }
 
-    private _dissolveWindowSnapshot(actor: any): void {
+    private _dissolveWindowSnapshot(actor: any, preset: 'WindowClose' | 'PopoverDissolve'): void {
         if (!animationsEnabled() || Main.overview.visible || !isActorAlive(actor) || !actor.has_allocation?.())
             return;
         const [x, y] = actor.get_transformed_position();
@@ -399,33 +469,43 @@ export class WindowPolish {
                 width,
                 height,
                 reactive: false,
+                // Inherit the live opacity so closing mid-WindowOpen does
+                // not pop brighter than the window was.
+                opacity: Math.max(0, Math.min(255, actor.opacity ?? 255)),
             });
             trackActor(card);
             card.set_pivot_point(0.5, 0.5);
-            card.add_effect_with_name('exit-blur', new Shell.BlurEffect({
+            const blur = new Shell.BlurEffect({
                 mode: Shell.BlurMode.ACTOR,
                 radius: 0,
                 brightness: 1,
-            }));
+            });
+            card.add_effect_with_name('exit-blur', blur);
             if (global.window_group?.get_parent?.() === Main.uiGroup)
                 Main.uiGroup.insert_child_above(card, global.window_group);
             else
                 Main.uiGroup.add_child(card);
 
             this._activeSnapshots.add(card);
-            const timing = { duration: 210, mode: settle };
-            card.ease_property('@effects.exit-blur.radius', 20, { ...timing });
-            card.ease({
-                ...timing,
-                scale_x: 0.96,
-                scale_y: 0.96,
-                translation_y: 4,
-                opacity: 0,
-                onStopped: () => {
-                    this._activeSnapshots.delete(card);
-                    if (isActorAlive(card))
-                        card.destroy();
-                },
+            const startOpacity = card.opacity;
+            // WindowClose / PopoverDissolve spring (0.24/1.0, critically
+            // damped: closing never bounces back into view, Softness
+            // floor keeps it that way). The real window actor is already
+            // unmanaging — Mutter/Shell offer no way to animate it out
+            // in place — so the spring drives this snapshot card, which
+            // is also why it cannot double-play with a stock close
+            // animation (there is none to suppress).
+            runPresetSpring(card, preset, s => {
+                if (!isActorAlive(card)) return;
+                const scale = 1 - 0.04 * s;
+                card.set_scale(scale, scale);
+                card.translation_y = 4 * s;
+                card.opacity = Math.round(startOpacity * (1 - Math.min(1, Math.max(0, s) * 1.25)));
+                try { blur.radius = 20 * Math.min(1, Math.max(0, s)); } catch { /* ignore */ }
+            }, () => {
+                this._activeSnapshots.delete(card);
+                if (isActorAlive(card))
+                    card.destroy();
             });
         } catch { /* ignore */ }
     }
@@ -456,7 +536,14 @@ export class WindowPolish {
         wm._sizeChangedWindow = function (shellwm: any, actor: any) {
             origSizeChanged.call(this, shellwm, actor);
             try {
-                const dur = 340;
+                // macOS magnitudes: full screen ~0.5s, fill/zoom ~0.32s,
+                // restore slightly faster. Meta.SizeChange: MAXIMIZE=0,
+                // UNMAXIMIZE=1, FULLSCREEN=2, UNFULLSCREEN=3 (values read
+                // defensively; unknown changes keep the fill duration).
+                const change = actor.__animationInfo?.change;
+                const dur = change === 2 ? 500
+                    : change === 3 ? 460
+                    : change === 1 ? 300 : 320;
                 const mode = settle;
                 const clone = actor.__animationInfo?.clone;
                 const hasGlass = Boolean(glass.getEffect(actor));
@@ -790,7 +877,12 @@ export class WindowPolish {
             rec.roundedTarget = target;
         }
         const activeRoundedTarget = rec.roundedTarget;
-        let radius = fullscreen ? 0 : this._config.current.windowCornerRadius;
+        // Full-screen enter/exit tweens the radius 14<->0 through an override
+        // (macOS morphs the corners instead of snapping them square).
+        const radiusOverride = this._radiusOverrides.get(win);
+        let radius = radiusOverride !== undefined
+            ? radiusOverride
+            : fullscreen ? 0 : this._config.current.windowCornerRadius;
         let pad = { left: 0, right: 0, top: 0, bottom: 0 };
 
         for (const id of ids) {
@@ -803,8 +895,10 @@ export class WindowPolish {
             }
         }
 
-        // R20 nominal maps to the 46px intercept measured at 2x.
-        radius *= metrics.cornerScale;
+        // macOS 27: one uniform, smaller corner radius for every window. The
+        // configured radius IS the effective radius (default 14px) — the old
+        // Tahoe-era cornerScale 1.15 inflation (20 -> 23px) is gone, so the
+        // rounded clip, drop shadow and window glass all share this value.
         // Exact proportional mapping from `frame_rect` inside `buffer_rect` into `targetActor` coordinates.
         // Handles Wayland CSD shadow margins, XWayland scaling, fractional HiDPI, and live resize identically!
         const targetActor = isActorAlive(activeRoundedTarget) ? activeRoundedTarget : actor;
@@ -982,6 +1076,19 @@ export class WindowPolish {
         this._glass.detach(rec.actor);
     }
 
+    /**
+     * Stops an in-flight WindowOpen spring before minimize/unminimize takes
+     * the actor over (magic lamp or stock ease), so the two never write
+     * scale/opacity at once. Translation is left alone: Reveal Desktop
+     * owns it and restores it from its own bookkeeping.
+     */
+    private _cancelWindowSpring(actor: any): void {
+        if (!isActorAlive(actor)) return;
+        cancelActorMotion(actor);
+        actor.set({ scale_x: 1.0, scale_y: 1.0, opacity: 255 });
+        actor.set_pivot_point(0, 0);
+    }
+
     // ---- Native Rust Magic Lamp (Single-Commit WM Callback + Sub-Pixel Target + Cross-Monitor) ----
     private _installMagicLampHooks(): void {
         const shellwm = Main.wm?._shellwm ?? global.window_manager;
@@ -1001,6 +1108,7 @@ export class WindowPolish {
                 if (win && isActorAlive(actor) && !this._activeLamps.has(actor)) {
                     this._captureDownsampledSnapshot(win, actor);
                 }
+                this._cancelWindowSpring(actor);
                 if (!this._runMagicLamp(swm, actor, true)) {
                     this._abortLamp(actor, false);
                     this._commitWmOp(swm, actor, true);
@@ -1010,6 +1118,7 @@ export class WindowPolish {
         this._wmSignals.push({
             obj: global.window_manager,
             id: global.window_manager.connect('unminimize', (swm: any, actor: any) => {
+                this._cancelWindowSpring(actor);
                 if (!this._runMagicLamp(swm, actor, false)) {
                     this._abortLamp(actor, false);
                     if (isActorAlive(actor)) actor.show();
@@ -1459,9 +1568,12 @@ export class WindowPolish {
         }
         this._exitTracked.clear();
         for (const snap of this._activeSnapshots) {
+            cancelActorMotion(snap);
             if (isActorAlive(snap)) snap.destroy();
         }
         this._activeSnapshots.clear();
+        for (const rec of this._tracked.values())
+            this._cancelWindowSpring(rec.actor);
         for (const win of [...this._popups.keys()]) {
             this._untrackPopupWindow(win);
         }

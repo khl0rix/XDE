@@ -16,7 +16,7 @@
     transition-duration: 240ms;
 }
 
-/* 28px panel matching macOS 26 Tahoe proportions */
+/* 28px panel matching macOS 27 proportions */
 #panel {
     height: 28px;
     padding: 0 13px;
@@ -386,7 +386,7 @@
     box-shadow: none !important;
 }
 
-/* Compact macOS 26 Tahoe GNOME Shell context & top-bar menu items (concentric 9px inside 15px menu) */
+/* Compact macOS 27 GNOME Shell context & top-bar menu items (concentric 9px inside 15px menu; text-only items, no menu icons) */
 .popup-menu-item {
     padding: 3.5px 10px;
     spacing: 7px;
@@ -490,7 +490,7 @@
     background-size: 44px 22px;
 }
 
-/* Frameless macOS Tahoe Control Center: ZERO outer background box, generous invisible padding to prevent shadow clipping */
+/* Frameless macOS 27 Control Center: ZERO outer background box, generous invisible padding to prevent shadow clipping */
 .quick-settings,
 .quick-settings.popup-menu-content,
 .quick-settings.bms-popup-blur-parent,
@@ -615,7 +615,7 @@
 }
 
 /* =========================================================================
- * macOS Tahoe Control Center Frameless Floating Liquid Glass Capsule Matrix
+ * macOS 27 Control Center Frameless Floating Liquid Glass Capsule Matrix
  * 296px matrix with 144x58px toggles and 8px column gaps.
  * ========================================================================= */
 
@@ -2899,6 +2899,355 @@ stage {
 }
 
 .xde-nc-empty-label { padding: 0; }
+
+/* =========================================================================
+ * Round 3: macOS lock screen, Notification Center widgets, menu-bar
+ * spacing/order polish, capsule sliders, OSD HUD.
+ * (Appended to stylesheet.css above the render-theme marker; selectors
+ * are specific enough to win over the generated tail where they overlap.
+ * This file is the only Shell stylesheet: stage.sh installs it into the
+ * extension dir, where GNOME Shell loads it automatically.)
+ * ========================================================================= */
+
+/* --- Menu-bar right side: tighter macOS spacing (~30px icon slots) --- */
+#panel .panel-button.xde-panel-icon-btn,
+#panel .panel-button.macos-tray-button,
+.xde-panel-icon-btn,
+.macos-tray-button {
+    width: 30px !important;
+    min-width: 30px !important;
+    margin: 2px 0 !important;
+    -natural-hpadding: 7px !important;
+    -minimum-hpadding: 7px !important;
+}
+#panel .panel-button.clock-display {
+    -natural-hpadding: 8px !important;
+    margin-right: 4px !important;
+}
+
+/* --- Control Center capsule slider (thick track, fill is the handle) --- */
+.xde-cc-slider-card .xde-cc-slider-track {
+    border-radius: 999px;
+    background-color: transparent;
+}
+.xde-cc-slider-card .xde-cc-slider-rail {
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.20);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.10);
+}
+.xde-cc-slider-card .xde-cc-slider-fill {
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.94);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.22);
+}
+.xde-cc-slider-card .xde-cc-slider-thumb {
+    background-color: transparent;
+    box-shadow: none;
+}
+
+/* Stock quick-settings slider, same capsule language if ever shown. */
+.quick-slider .slider {
+    -barlevel-height: 20px !important;
+    -barlevel-background-color: rgba(255, 255, 255, 0.20) !important;
+    -barlevel-active-background-color: rgba(255, 255, 255, 0.94) !important;
+    -slider-handle-radius: 0px !important;
+}
+
+/* --- OSD HUD: centred-lower glass capsule, macOS 16-segment bar --- */
+.osd-window {
+    border-radius: 999px !important;
+    min-width: 232px !important;
+    max-width: 252px !important;
+    min-height: 52px !important;
+    padding: 12px 18px !important;
+    margin-bottom: 96px !important;
+    spacing: 12px !important;
+}
+.osd-window StIcon {
+    icon-size: 22px !important;
+}
+/* Segment cells are self-drawn actors (systemParity.ts + osdLogic.ts):
+ * 16 cells of 8x12 with 2px gaps = 158px beside the 22px icon.
+ * No transition-duration: cells update instantly, including under
+ * reduce-motion. */
+.xde-osd-segments {
+    spacing: 2px;
+}
+.xde-osd-segment {
+    width: 8px;
+    height: 12px;
+    border-radius: 2.5px;
+    background-color: rgba(255, 255, 255, 0.26);
+}
+.xde-osd-segment-fill {
+    height: 12px;
+    border-radius: 2.5px;
+    background-color: #ffffff;
+}
+/* Muted: cells are emptied in code; dim the icon to match. */
+.osd-window.xde-osd-muted StIcon {
+    opacity: 0.55;
+}
+/* Fallback only, if the stock actor tree ever stops matching and the
+ * segment bar cannot be inserted: keep the BarLevel readable. */
+.osd-window .level,
+.osd-window .xde-osd-level {
+    -barlevel-height: 8px !important;
+    -barlevel-background-color: rgba(255, 255, 255, 0.26) !important;
+    -barlevel-active-background-color: #ffffff !important;
+    -barlevel-border-width: 0px !important;
+    -barlevel-active-border-width: 0px !important;
+    min-height: 8px;
+}
+
+/* --- Notification Center widgets (macOS 2-column grid) --- */
+.xde-nc-root .xde-calendar-week {
+    spacing: 3px;
+    padding: 8px;
+    border-radius: 20px;
+    background-color: rgba(28, 30, 38, 0.56);
+    border: 1px solid rgba(255, 255, 255, 0.13);
+}
+.xde-nc-root .xde-calendar-week.xde-glass-surface,
+.xde-widget-card.xde-glass-surface {
+    background-color: transparent !important;
+    border-color: transparent !important;
+    box-shadow: none !important;
+}
+.xde-widget-grid {
+    spacing: 10px;
+    padding: 0 3px;
+}
+.xde-widget-row {
+    spacing: 10px;
+}
+.xde-widget-card {
+    border-radius: 22px;
+    padding: 13px 14px;
+    background-color: rgba(28, 30, 38, 0.56);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: #ffffff;
+    transition-duration: 110ms;
+}
+.xde-widget-card:hover,
+.xde-widget-card:focus {
+    background-color: rgba(38, 41, 52, 0.62);
+}
+.xde-widget-body {
+    spacing: 5px;
+}
+.xde-widget-title-row {
+    spacing: 5px;
+}
+.xde-widget-title-icon {
+    color: rgba(255, 255, 255, 0.72);
+}
+.xde-widget-title {
+    font-size: 11px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.72);
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+.xde-widget-big {
+    font-size: 32px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    color: #ffffff;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+.xde-widget-sub {
+    font-size: 11.5px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.78);
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+.xde-widget-big-row {
+    spacing: 6px;
+}
+.xde-widget-weather-icon {
+    color: rgba(255, 255, 255, 0.92);
+}
+/* Medium clock/calendar card */
+.xde-widget-clock-row {
+    spacing: 12px;
+}
+.xde-widget-date {
+    font-size: 12px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.80);
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+.xde-widget-time {
+    font-size: 44px;
+    font-weight: 600;
+    letter-spacing: -0.025em;
+    color: #ffffff;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+.xde-widget-cal {
+    spacing: 2px;
+}
+.xde-widget-cal-month {
+    font-size: 10.5px;
+    font-weight: 700;
+    color: rgba(255, 255, 255, 0.88);
+}
+.xde-widget-cal-grid {
+    spacing: 1px;
+}
+.xde-widget-cal-row {
+    spacing: 1px;
+}
+.xde-widget-cal-head {
+    width: 19px;
+    font-size: 9px;
+    font-weight: 600;
+    text-align: center;
+    color: rgba(255, 255, 255, 0.52);
+}
+.xde-widget-cal-day {
+    width: 19px;
+    height: 13px;
+    font-size: 10px;
+    font-weight: 500;
+    text-align: center;
+    border-radius: 999px;
+    color: rgba(255, 255, 255, 0.94);
+}
+.xde-widget-cal-day.other-month {
+    color: rgba(255, 255, 255, 0.34);
+}
+.xde-widget-cal-day.today {
+    background-color: #0a84ff;
+    color: #ffffff;
+    font-weight: 700;
+}
+
+/* --- macOS lock screen (UnlockDialog morph; classes added by systemParity) --- */
+.unlock-dialog.xde-lock .xde-lock-clock {
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: #ffffff;
+    text-align: center;
+    text-shadow: 0 2px 14px rgba(0, 0, 0, 0.45);
+}
+.unlock-dialog.xde-lock .xde-lock-date {
+    font-size: 20px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.96);
+    text-align: center;
+    text-shadow: 0 1px 8px rgba(0, 0, 0, 0.45);
+}
+.unlock-dialog.xde-lock .xde-lock-avatar {
+    width: 72px;
+    height: 72px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
+}
+.unlock-dialog.xde-lock .xde-lock-avatar StIcon {
+    icon-size: 72px;
+}
+.unlock-dialog.xde-lock .xde-lock-username {
+    font-size: 17px;
+    font-weight: 600;
+    color: #ffffff;
+    text-shadow: 0 1px 6px rgba(0, 0, 0, 0.5);
+}
+.unlock-dialog.xde-lock .xde-lock-entry {
+    min-width: 264px;
+    min-height: 36px;
+    border-radius: 999px;
+    padding: 6px 16px;
+    background-color: rgba(255, 255, 255, 0.20);
+    border: 1px solid rgba(255, 255, 255, 0.30);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+    color: #ffffff;
+    font-size: 14px;
+    caret-color: #ffffff;
+    selection-background-color: rgba(10, 132, 255, 0.85);
+    transition-duration: 140ms;
+}
+.unlock-dialog.xde-lock .xde-lock-entry:focus {
+    background-color: rgba(255, 255, 255, 0.27);
+    border-color: rgba(255, 255, 255, 0.48);
+}
+.unlock-dialog.xde-lock .xde-lock-entry StLabel.hint-text {
+    color: rgba(255, 255, 255, 0.68);
+}
+.unlock-dialog.xde-lock .xde-lock-cancel,
+.unlock-dialog.xde-lock .xde-lock-login {
+    border-radius: 999px;
+    padding: 6px 18px;
+    background-color: rgba(255, 255, 255, 0.16);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    color: rgba(255, 255, 255, 0.96);
+    font-size: 13px;
+    font-weight: 500;
+    transition-duration: 120ms;
+}
+.unlock-dialog.xde-lock .xde-lock-cancel:hover,
+.unlock-dialog.xde-lock .xde-lock-login:hover {
+    background-color: rgba(255, 255, 255, 0.26);
+}
+.unlock-dialog.xde-lock .xde-lock-hint {
+    font-size: 12.5px;
+    color: rgba(255, 255, 255, 0.85);
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+}
+.unlock-dialog.xde-lock .xde-lock-notifications {
+    spacing: 8px;
+}
+.unlock-dialog.xde-lock .unlock-dialog-notification-source {
+    border-radius: 20px;
+    padding: 10px 14px;
+    background-color: rgba(28, 30, 38, 0.52);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    color: #ffffff;
+}
+/* Bottom Sleep / Restart / Shut Down row */
+.xde-lock-power-row {
+    spacing: 30px;
+    padding: 6px 10px;
+    margin-bottom: 38px;
+}
+.xde-lock-power-btn {
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+    padding: 0;
+}
+.xde-lock-power-col {
+    spacing: 6px;
+}
+.xde-lock-power-icon-bin {
+    width: 48px;
+    height: 48px;
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.18);
+    border: 1px solid rgba(255, 255, 255, 0.26);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.20);
+    color: #ffffff;
+    transition-duration: 120ms;
+}
+.xde-lock-power-btn:hover .xde-lock-power-icon-bin,
+.xde-lock-power-btn:active .xde-lock-power-icon-bin {
+    background-color: rgba(255, 255, 255, 0.30);
+}
+.xde-lock-power-btn.armed .xde-lock-power-icon-bin {
+    background-color: rgba(255, 69, 58, 0.58);
+    border-color: rgba(255, 255, 255, 0.42);
+}
+.xde-lock-power-icon {
+    color: #ffffff;
+}
+.xde-lock-power-label {
+    font-size: 11.5px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.95);
+    text-align: center;
+    text-shadow: 0 1px 5px rgba(0, 0, 0, 0.55);
+}
 
 /* Generated by scripts/render-theme.py */
 stage { font-family: Inter; font-size: 13px; }

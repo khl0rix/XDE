@@ -1,4 +1,4 @@
-import { setReducedMotion } from './core/animationPolicy.js';
+import { setAnimationSoftness, setReducedMotion } from './core/animationPolicy.js';
 import GLib from 'gi://GLib';
 import * as BoxPointer from 'resource:///org/gnome/shell/ui/boxpointer.js';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
@@ -26,11 +26,11 @@ import { TopBarManager } from './ui/topBar.js';
 import { XdeSniTray } from './ui/traySni.js';
 
 /**
- * XDE Core v4 — Baked macOS Tahoe Liquid Glass Desktop Runtime (`xde@core`).
+ * XDE Core v4 — Baked macOS 27 Liquid Glass Desktop Runtime (`xde@core`).
  *
  * Single strict-typed, zero-polling, Rust + WGSL/Naga 30 + C GIR desktop runtime:
  * - Apple official C2-continuous outer-bevel Liquid Glass (uniform blur, zero midline shear/cut-line)
- * - 36px zero-magnification Dock with incremental FLIP reflow, fast click/preview picker & freestanding Trash
+ * - 48px Dock with hover magnification, incremental FLIP reflow, fast click/preview picker & freestanding Trash
  * - Pure macOS top-bar menu & submenu motion + unified 0ms horizontal menu-bar scrubbing
  * - 1:1 `apple-polish` window animations (in-place 160ms fade-in, unmanaging 210ms blur-dissolve,
  *   340ms maximize morph, native Rust Magic Lamp) & strict GNOME feature/gesture suppressions.
@@ -74,9 +74,12 @@ export default class XdeCoreExtension extends Extension {
         const schemaDir = GLib.build_filenamev([(this as any).path ?? '', 'schemas']);
         this._config = new ConfigManager(schemaDir);
         this._config.syncIsolatedButtonLayout();
+        this._config.syncIsolatedTitlebarAction();
         const syncAppearance = () => {
             const cfg = this._config!.current;
             setReducedMotion(cfg.reduceMotion);
+            setAnimationSoftness(cfg.animationSoftness);
+            this._config!.syncIsolatedTitlebarAction();
             if (cfg.compact) Main.uiGroup.add_style_class_name('xde-compact');
             else Main.uiGroup.remove_style_class_name('xde-compact');
         };
@@ -147,6 +150,9 @@ export default class XdeCoreExtension extends Extension {
             isControlCenterOpen: () => Boolean(this._controlCenter?.isOpen),
             onMenuOpened: (immediate) => closeAllOverlays('panelMenu', Boolean(immediate)),
             isAnyCustomOverlayOpen: () => Boolean(this._popovers?.hasOpenOverlay),
+            windowAction: (win: any, action: string) =>
+                this._windowTiling?.handleMenuAction(win, action),
+            windowMode: (win: any) => this._windowTiling?.modeOf(win) ?? 'normal',
             onThemeRefresh: () => {
                 this._luma?._syncPanelState();
                 this._topBar?.repaintPanelIcons();
@@ -173,7 +179,7 @@ export default class XdeCoreExtension extends Extension {
             frames => this._dock?.syncPopupOverlap(frames),
             () => this._dock?.stackingActor,
         );
-        this._windowTiling = new WindowTiling(this._glass);
+        this._windowTiling = new WindowTiling(this._glass, this._config, this._windowPolish);
         this._overview = new OverviewSeamless(this._glass);
         this._systemParity = new SystemParity(this._glass);
         this._sniTray = new XdeSniTray(this._config, this._glass);
@@ -211,6 +217,7 @@ export default class XdeCoreExtension extends Extension {
         this._stopAppearance?.();
         this._stopAppearance = undefined;
         setReducedMotion(false);
+        setAnimationSoftness(0.5);
         Main.uiGroup.remove_style_class_name('xde-compact');
         this._config?.destroy(); this._config = null;
     }

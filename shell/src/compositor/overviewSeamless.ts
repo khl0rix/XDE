@@ -136,7 +136,7 @@ function patchWorkspace(workspace: any): void {
 }
 
 /**
- * macOS Tahoe Mission Control Runtime (`OverviewSeamless` v3):
+ * macOS 27 Mission Control Runtime (`OverviewSeamless` v3):
  *
  * - Per-monitor independent static wallpaper layer reusing GNOME's native `BackgroundManager`:
  *   new wallpapers load asynchronously before swapping; previous valid wallpaper is always preserved.

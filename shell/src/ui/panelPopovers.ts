@@ -22,6 +22,17 @@ import {
     animatePopoverOpen,
     cancelActorMotion,
 } from '../compositor/motion.js';
+import {
+    WEEKDAY_LETTERS,
+    WIDGET_MEDIUM_HEIGHT,
+    WIDGET_RADIUS,
+    WIDGET_SMALL_HEIGHT,
+    batteryWidgetText,
+    clockText,
+    dateLine,
+    monthGrid,
+    weatherWidgetText,
+} from './widgetLogic.js';
 
 function drawRoundedRect(cr: any, x: number, y: number, w: number, h: number, r: number): void {
     const radius = Math.min(r, w * 0.5, h * 0.5);
@@ -98,6 +109,27 @@ export class PanelPopovers {
     private _ncOpen = false;
     private _origDateMenuOpen: any = null;
     private _origDateMenuToggle: any = null;
+
+    // Notification Center widget grid (clock/calendar, weather, battery/system)
+    private _widgetTimerId = 0;
+    private _clockTimeLbl: any = null;
+    private _clockDateLbl: any = null;
+    private _calMonthLbl: any = null;
+    private _calGridBox: any = null;
+    private _calBuiltFor = '';
+    private _weatherLocLbl: any = null;
+    private _weatherBigLbl: any = null;
+    private _weatherSubLbl: any = null;
+    private _weatherIcon: any = null;
+    private _sysTitleLbl: any = null;
+    private _sysBigLbl: any = null;
+    private _sysSubLbl: any = null;
+    private _weatherInfo: any = null;
+    private _weatherInfoSignalId = 0;
+    private _weatherTriedAtUs = 0;
+    private _weatherUpdatedAtUs = 0;
+    private _interfaceSettings: any = null;
+    private _widgetCards: any[] = [];
 
     constructor(
         glass: GlassManager,
@@ -741,6 +773,8 @@ export class PanelPopovers {
         }
         this._refreshChargeLimitAsync();
         this.repaintBatteryCanvas();
+        if (this._ncOpen)
+            this._syncSystemWidget();
         for (const [id, row] of this._batModeRows) {
             if (id === this._power.activeProfile) row.add_style_class_name('active');
             else row.remove_style_class_name('active');
@@ -798,6 +832,10 @@ export class PanelPopovers {
         this._week = new St.BoxLayout({ style_class: 'xde-calendar-week', x_align: Clutter.ActorAlign.CENTER });
         this._ncRoot.add_child(this._week);
 
+        // macOS widget grid above the notifications: medium clock/calendar
+        // card spanning both columns, then weather + battery/system smalls.
+        this._ncRoot.add_child(this._buildWidgets());
+
         const scroll = new St.ScrollView({
             style_class: 'xde-nc-scroll',
             hscrollbar_policy: St.PolicyType.NEVER,
@@ -825,6 +863,9 @@ export class PanelPopovers {
         this._ncGlass = this._glass.createSharedGroup(this._ncRoot, 14);
         this._ncGlass.attachCapsule(clearBtn, MaterialTier.CapsuleLiquidGlass, 14);
         this._ncGlass.attachCapsule(settingsBtn, MaterialTier.CapsuleLiquidGlass, 16);
+        this._ncGlass.attachCapsule(this._week, MaterialTier.FrostedLiquidGlass, 20);
+        for (const card of this._widgetCards)
+            this._ncGlass.attachCapsule(card, MaterialTier.FrostedLiquidGlass, WIDGET_RADIUS);
 
         // Persistent reusable empty-state card (glass attached ONCE!)
         this._ncEmptyCard = new St.BoxLayout({ vertical: true, style_class: 'xde-nc-empty-card', height: 82, x_expand: true, y_expand: false });
@@ -1003,12 +1044,287 @@ export class PanelPopovers {
         arrow(1);
     }
 
+    /**
+     * macOS-style widget grid: medium Clock/Calendar card (both columns),
+     * small Weather + Battery/System cards (2-column grid, 10px gutters,
+     * 22px radius). Cards are buttons like real widgets (tap opens the app).
+     */
+    private _buildWidgets(): any {
+        const makeCard = (styleClass: string, height: number, onClick: () => void): { card: any; body: any } => {
+            const card = new St.Button({
+                style_class: `xde-widget-card ${styleClass}`,
+                height,
+                x_expand: true,
+                reactive: true,
+                can_focus: true,
+            });
+            const body = new St.BoxLayout({ vertical: true, style_class: 'xde-widget-body', x_expand: true, y_expand: true });
+            card.set_child(body);
+            card.connect('clicked', onClick);
+            trackActor(card);
+            this._widgetCards.push(card);
+            return { card, body };
+        };
+        const titleRow = (iconName: string, text: string): { row: any; label: any } => {
+            const row = new St.BoxLayout({ style_class: 'xde-widget-title-row', x_expand: true });
+            row.add_child(new St.Icon({ icon_name: iconName, icon_size: 12, style_class: 'xde-widget-title-icon', y_align: Clutter.ActorAlign.CENTER }));
+            const label = new St.Label({ text, style_class: 'xde-widget-title', x_expand: true, y_align: Clutter.ActorAlign.CENTER });
+            label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+            row.add_child(label);
+            return { row, label };
+        };
+
+        const grid = new St.BoxLayout({ vertical: true, style_class: 'xde-widget-grid', x_expand: true });
+
+        // Medium: clock + date on the left, mini month calendar on the right.
+        const clock = makeCard('xde-widget-clock', WIDGET_MEDIUM_HEIGHT, () => {
+            this.closeNotificationCenter();
+            spawnManagedGtkApp('gnome-calendar');
+        });
+        const clockRow = new St.BoxLayout({ style_class: 'xde-widget-clock-row', x_expand: true, y_expand: true });
+        const clockCol = new St.BoxLayout({ vertical: true, style_class: 'xde-widget-clock-col', x_expand: true, y_align: Clutter.ActorAlign.CENTER });
+        this._clockDateLbl = new St.Label({ text: '', style_class: 'xde-widget-date' });
+        this._clockDateLbl.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        this._clockTimeLbl = new St.Label({ text: '', style_class: 'xde-widget-time' });
+        clockCol.add_child(this._clockDateLbl);
+        clockCol.add_child(this._clockTimeLbl);
+        clockRow.add_child(clockCol);
+        const calCol = new St.BoxLayout({ vertical: true, style_class: 'xde-widget-cal', y_align: Clutter.ActorAlign.CENTER });
+        this._calMonthLbl = new St.Label({ text: '', style_class: 'xde-widget-cal-month', x_align: Clutter.ActorAlign.CENTER });
+        calCol.add_child(this._calMonthLbl);
+        this._calGridBox = new St.BoxLayout({ vertical: true, style_class: 'xde-widget-cal-grid' });
+        calCol.add_child(this._calGridBox);
+        clockRow.add_child(calCol);
+        clock.body.add_child(clockRow);
+        grid.add_child(clock.card);
+
+        const row2 = new St.BoxLayout({ style_class: 'xde-widget-row', x_expand: true });
+
+        // Small: weather (GWeather when available, placeholder otherwise).
+        const weather = makeCard('xde-widget-weather', WIDGET_SMALL_HEIGHT, () => {
+            this.closeNotificationCenter();
+            spawnManagedGtkApp('gnome-weather');
+        });
+        const wTitle = titleRow('weather-clear-symbolic', 'Weather');
+        this._weatherLocLbl = wTitle.label;
+        weather.body.add_child(wTitle.row);
+        const wBigRow = new St.BoxLayout({ style_class: 'xde-widget-big-row', x_expand: true });
+        this._weatherBigLbl = new St.Label({ text: '--°', style_class: 'xde-widget-big', y_align: Clutter.ActorAlign.CENTER });
+        this._weatherIcon = new St.Icon({ icon_name: 'weather-clear-symbolic', icon_size: 26, style_class: 'xde-widget-weather-icon', y_align: Clutter.ActorAlign.CENTER });
+        wBigRow.add_child(this._weatherBigLbl);
+        wBigRow.add_child(new St.Widget({ x_expand: true }));
+        wBigRow.add_child(this._weatherIcon);
+        weather.body.add_child(wBigRow);
+        this._weatherSubLbl = new St.Label({ text: 'Weather unavailable', style_class: 'xde-widget-sub' });
+        this._weatherSubLbl.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        weather.body.add_child(this._weatherSubLbl);
+        row2.add_child(weather.card);
+
+        // Small: battery / system status (UPower proxy + power profile).
+        const system = makeCard('xde-widget-system', WIDGET_SMALL_HEIGHT, () => {
+            this.closeNotificationCenter();
+            spawnManagedGtkApp('gnome-control-center power');
+        });
+        const sTitle = titleRow('battery-good-symbolic', 'Battery');
+        this._sysTitleLbl = sTitle.label;
+        system.body.add_child(sTitle.row);
+        this._sysBigLbl = new St.Label({ text: '--', style_class: 'xde-widget-big' });
+        system.body.add_child(this._sysBigLbl);
+        this._sysSubLbl = new St.Label({ text: '', style_class: 'xde-widget-sub' });
+        this._sysSubLbl.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        system.body.add_child(this._sysSubLbl);
+        row2.add_child(system.card);
+
+        grid.add_child(row2);
+        return grid;
+    }
+
+    private _syncWidgets(): void {
+        this._syncClockWidget();
+        this._syncSystemWidget();
+        this._syncWeatherWidget();
+    }
+
+    private _syncClockWidget(): void {
+        if (!isActorAlive(this._clockTimeLbl))
+            return;
+        const now = GLib.DateTime.new_now_local();
+        let use24h = true;
+        try {
+            if (!this._interfaceSettings)
+                this._interfaceSettings = new Gio.Settings({ schema_id: 'org.gnome.desktop.interface' });
+            use24h = this._interfaceSettings.get_string('clock-format') !== '12h';
+        } catch { /* default 24h */ }
+        this._clockTimeLbl.text = clockText(now.get_hour(), now.get_minute(), use24h);
+        this._clockDateLbl.text = dateLine(now.format('%A') ?? '', now.format('%B') ?? '', now.get_day_of_month());
+        this._calMonthLbl.text = now.format('%B %Y') ?? '';
+
+        const key = `${now.get_year()}-${now.get_month()}-${now.get_day_of_month()}`;
+        if (key === this._calBuiltFor || !isActorAlive(this._calGridBox))
+            return;
+        this._calBuiltFor = key;
+        this._calGridBox.destroy_all_children();
+        const header = new St.BoxLayout({ style_class: 'xde-widget-cal-row' });
+        for (const letter of WEEKDAY_LETTERS) {
+            header.add_child(new St.Label({ text: letter, style_class: 'xde-widget-cal-head' }));
+        }
+        this._calGridBox.add_child(header);
+        const cells = monthGrid(now.get_year(), now.get_month(), {
+            year: now.get_year(), month: now.get_month(), day: now.get_day_of_month(),
+        });
+        for (let r = 0; r < 6; r++) {
+            const rowBox = new St.BoxLayout({ style_class: 'xde-widget-cal-row' });
+            for (let c = 0; c < 7; c++) {
+                const cell = cells[r * 7 + c];
+                const cls = 'xde-widget-cal-day' +
+                    (cell.isToday ? ' today' : cell.inMonth ? '' : ' other-month');
+                rowBox.add_child(new St.Label({ text: String(cell.day), style_class: cls }));
+            }
+            this._calGridBox.add_child(rowBox);
+        }
+    }
+
+    private _syncSystemWidget(): void {
+        if (!isActorAlive(this._sysBigLbl))
+            return;
+        const info = this._readBatteryStatus();
+        const profileLabel = this._power.activeProfile === 'power-saver' ? 'Low Power'
+            : this._power.activeProfile === 'performance' ? 'Performance' : 'Balanced';
+        let uptimeSeconds = 0;
+        try {
+            const [, bytes] = GLib.file_get_contents('/proc/uptime');
+            uptimeSeconds = parseFloat(new TextDecoder().decode(bytes).split(/\s+/)[0]) || 0;
+        } catch { /* ignore */ }
+        const text = batteryWidgetText({ ...info, profileLabel, uptimeSeconds });
+        this._sysTitleLbl.text = info.present ? 'Battery' : 'System';
+        this._sysBigLbl.text = text.big;
+        this._sysSubLbl.text = text.sub;
+    }
+
+    private _syncWeatherWidget(): void {
+        if (!isActorAlive(this._weatherBigLbl))
+            return;
+        const info = this._weatherInfo;
+        let input = null;
+        if (info) {
+            try {
+                const temp = typeof info.get_temp === 'function' ? info.get_temp() : null;
+                const high = typeof info.get_temp_max === 'function' ? info.get_temp_max() : null;
+                const low = typeof info.get_temp_min === 'function' ? info.get_temp_min() : null;
+                const value = (tuple: any): number | null =>
+                    Array.isArray(tuple) && tuple[0] && Number.isFinite(tuple[2]) ? tuple[2] : null;
+                input = {
+                    locationName: info.get_location_name?.() ?? '',
+                    tempC: value(temp),
+                    condition: info.get_conditions?.() ?? '',
+                    highC: value(high),
+                    lowC: value(low),
+                };
+                const iconName = info.get_icon_name?.();
+                if (iconName && isActorAlive(this._weatherIcon))
+                    this._weatherIcon.icon_name = iconName;
+            } catch { input = null; }
+        }
+        const text = weatherWidgetText(input);
+        this._weatherLocLbl.text = text.location;
+        this._weatherBigLbl.text = text.big;
+        this._weatherSubLbl.text = text.sub;
+    }
+
+    /**
+     * Lazily wires libgweather (the same GI GNOME Shell's own date-menu
+     * weather uses). Location: a world city in the local timezone — no
+     * Geoclue prompt from a widget. Any failure (no typelib, no city, no
+     * network/provider data) leaves the placeholder card in place.
+     * Refreshes at most every 20 minutes, only while NC is being opened.
+     */
+    private _refreshWeather(): void {
+        const nowUs = GLib.get_monotonic_time();
+        if (this._weatherInfo) {
+            if (nowUs - this._weatherUpdatedAtUs > 20 * 60 * 1000 * 1000) {
+                this._weatherUpdatedAtUs = nowUs;
+                try { this._weatherInfo.update(); } catch { /* ignore */ }
+            }
+            return;
+        }
+        // Failed setup (no typelib/city) retries on a later open, not never.
+        if (nowUs - this._weatherTriedAtUs < 10 * 60 * 1000 * 1000)
+            return;
+        this._weatherTriedAtUs = nowUs;
+        void (async () => {
+            for (const modName of ['gi://GWeather?version=4.0', 'gi://GWeather?version=3.0']) {
+                try {
+                    const GWeather = (await import(modName)).default;
+                    const world = GWeather.Location.get_world();
+                    const localTz = GLib.TimeZone.new_local().get_identifier();
+                    let city: any = null;
+                    const visit = (loc: any, depth: number): void => {
+                        if (city || !loc || depth > 4)
+                            return;
+                        try {
+                            const tz = loc.get_timezone?.()?.get_identifier?.();
+                            const level = loc.get_level?.();
+                            if (tz === localTz &&
+                                (level === GWeather.LocationLevel?.CITY || level === 4)) {
+                                city = loc;
+                                return;
+                            }
+                        } catch { /* keep searching */ }
+                        for (const child of (loc.get_children?.() ?? []))
+                            visit(child, depth + 1);
+                    };
+                    visit(world, 0);
+                    if (!city)
+                        continue;
+                    const info = GWeather.Info.new(city);
+                    info.set_application_id?.('org.xde.desktop');
+                    if (GWeather.Provider?.ALL !== undefined)
+                        info.set_enabled_providers?.(GWeather.Provider.ALL);
+                    this._weatherInfo = info;
+                    this._weatherUpdatedAtUs = GLib.get_monotonic_time();
+                    this._weatherInfoSignalId = info.connect('updated', () => {
+                        if (this._ncOpen)
+                            this._syncWeatherWidget();
+                    });
+                    info.update();
+                    if (this._ncOpen)
+                        this._syncWeatherWidget();
+                    return;
+                } catch { /* try next version / placeholder */ }
+            }
+        })();
+    }
+
+    /** Widget refresh runs only while Notification Center is open. */
+    private _startWidgetTimer(): void {
+        this._stopWidgetTimer();
+        this._widgetTimerId = GLib.timeout_add_seconds(GLib.PRIORITY_LOW, 10, () => {
+            if (!this._ncOpen) {
+                this._widgetTimerId = 0;
+                return GLib.SOURCE_REMOVE;
+            }
+            this._syncClockWidget();
+            this._syncSystemWidget();
+            return GLib.SOURCE_CONTINUE;
+        });
+    }
+
+    private _stopWidgetTimer(): void {
+        if (this._widgetTimerId) {
+            GLib.source_remove(this._widgetTimerId);
+            this._widgetTimerId = 0;
+        }
+    }
+
     public openNotificationCenter(immediate = false): void {
         if (this._ncOpen || !this._ncOverlay || !this._ncRoot) return;
         this._onBeforeOpen?.(immediate);
         this._closeAllPopovers(null, immediate);
         this._ncOpen = true;
         this._showWeek(0);
+        this._syncWidgets();
+        this._refreshWeather();
+        this._startWidgetTimer();
         // Hide the floating toast banner visually while Notification Center is open WITHOUT
         // calling `_hideNotification()`, so transient `Main.notify()` items stay visible in NC!
         try {
@@ -1028,7 +1344,8 @@ export class PanelPopovers {
             this._ncOverlay.set_position(mon.x, mon.y);
             this._ncOverlay.set_size(mon.width, mon.height);
             this._ncRoot.set_position(mon.width - 369, panelH + 10);
-            this._ncRoot.height = Math.min(mon.height - panelH - 92, 680);
+            // Near-full-height column like macOS NC (widgets + notifications).
+            this._ncRoot.height = Math.max(420, mon.height - panelH - 20);
             this._ncGlass?.syncAll();
         }
 
@@ -1045,6 +1362,7 @@ export class PanelPopovers {
     }
 
     public closeNotificationCenter(immediate = false): void {
+        this._stopWidgetTimer();
         if (!this._ncOpen || !isActorAlive(this._ncOverlay) || !isActorAlive(this._ncRoot)) {
             this._ncGrab.release();
             return;
@@ -1080,6 +1398,12 @@ export class PanelPopovers {
     }
 
     public destroy(): void {
+        this._stopWidgetTimer();
+        if (this._weatherInfo && this._weatherInfoSignalId) {
+            try { this._weatherInfo.disconnect(this._weatherInfoSignalId); } catch { /* ignore */ }
+            this._weatherInfoSignalId = 0;
+        }
+        this._weatherInfo = null;
         this.closeAll();
         if (this._batTimerId) {
             GLib.source_remove(this._batTimerId);
@@ -1117,6 +1441,11 @@ export class PanelPopovers {
             try { obj.disconnect(id); } catch { /* ignore */ }
         }
         this._ncTraySignals = [];
+        for (const card of this._widgetCards) {
+            if (isActorAlive(card)) this._ncGlass?.detachCapsule(card);
+        }
+        this._widgetCards = [];
+        if (isActorAlive(this._week)) this._ncGlass?.detachCapsule(this._week);
         for (const rec of this._ncCardPool.values()) {
             if (isActorAlive(rec.card)) this._ncGlass?.detachCapsule(rec.card);
         }

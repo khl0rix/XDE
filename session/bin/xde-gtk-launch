@@ -3,6 +3,11 @@
 # Mounts XDE's dedicated GTK stylesheets read-only over $HOME/.config/gtk-{3,4}.0/gtk.css
 # inside a private mount namespace via bwrap, leaving Ubuntu's real ~/.config/gtk-*.0/gtk.css
 # and ~/.config/gtk-3.0/bookmarks 100% untouched!
+#
+# The mounted files are per-session runtime copies
+# ($XDG_RUNTIME_DIR/xde/gtk-{3,4}.css) when available, so xde-appearance-apply
+# can rewrite them in place on a light/dark switch and already-running apps
+# pick up the new stylesheet through their existing bind mount.
 set -euo pipefail
 
 if [ "$#" -lt 1 ]; then
@@ -26,9 +31,50 @@ fi
 if [[ $appearance == "'light'" || $appearance == "'prefer-light'" || $appearance == "'default'" ]]; then
   XDE_GTK3="${XDE_GTK3%/*}/light.css"
   XDE_GTK4="${XDE_GTK4%/*}/light.css"
-  export GTK_THEME=Yaru-blue
-elif [[ $appearance == "'dark'" ]]; then
-  export GTK_THEME=Yaru-blue-dark
+  XDE_SCHEME="prefer-light"
+  XDE_GTK_THEME="Yaru-blue"
+else
+  XDE_SCHEME="prefer-dark"
+  XDE_GTK_THEME="Yaru-blue-dark"
+fi
+
+# Align the session settings with the resolved mode instead of pinning
+# GTK_THEME in the environment: a GTK_THEME pin would block running apps from
+# reloading when xde-appearance-apply flips gtk-theme/color-scheme later.
+# Best effort only; never block a launch on settings plumbing.
+if command -v gsettings >/dev/null 2>&1; then
+  if [[ $(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null || true) != "'$XDE_SCHEME'" ]]; then
+    gsettings set org.gnome.desktop.interface color-scheme "$XDE_SCHEME" 2>/dev/null || true
+  fi
+  if [[ $(gsettings get org.gnome.desktop.interface gtk-theme 2>/dev/null || true) != "'$XDE_GTK_THEME'" ]]; then
+    gsettings set org.gnome.desktop.interface gtk-theme "$XDE_GTK_THEME" 2>/dev/null || true
+  fi
+fi
+
+# Sync the runtime CSS copies (in place, same inode) and mount those, so a
+# later appearance switch reaches this app while it is running. Keep this in
+# sync with xde-appearance-apply's sync_css; duplicated here so launches stay
+# correct even if the applier is not installed yet.
+sync_runtime_css() {
+  local src="$1" dest="$2"
+  [ -f "$src" ] || return 1
+  [ -L "$dest" ] && rm -f "$dest"
+  if [ ! -f "$dest" ] || ! cmp -s "$src" "$dest"; then
+    cat "$src" > "$dest" 2>/dev/null || return 1
+  fi
+  [ -f "$dest" ]
+}
+
+if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -d "$XDG_RUNTIME_DIR" ]; then
+  XDE_RUNTIME_DIR="$XDG_RUNTIME_DIR/xde"
+  if mkdir -p "$XDE_RUNTIME_DIR" 2>/dev/null; then
+    if sync_runtime_css "$XDE_GTK3" "$XDE_RUNTIME_DIR/gtk-3.css"; then
+      XDE_GTK3="$XDE_RUNTIME_DIR/gtk-3.css"
+    fi
+    if sync_runtime_css "$XDE_GTK4" "$XDE_RUNTIME_DIR/gtk-4.css"; then
+      XDE_GTK4="$XDE_RUNTIME_DIR/gtk-4.css"
+    fi
+  fi
 fi
 
 if command -v bwrap >/dev/null 2>&1 && [ -f "$XDE_GTK3" ] && [ -f "$XDE_GTK4" ] && [ -n "${HOME:-}" ]; then

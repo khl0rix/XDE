@@ -11,8 +11,49 @@ export XDG_DATA_DIRS="/usr/local/share/xde:${XDG_DATA_DIRS:-/usr/share/ubuntu:/u
 export GI_TYPELIB_PATH="/usr/local/lib/xde/girepository-1.0:/usr/lib/x86_64-linux-gnu/girepository-1.0"
 export LD_LIBRARY_PATH="/usr/local/lib/xde${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
+# Qt/Electron application layer (generic, session-scoped; see
+# session/QT-ELECTRON.md). xde-appearance-apply generates qt5ct/qt6ct config
+# under $XDG_RUNTIME_DIR/xde/qt-config/; prepending it to XDG_CONFIG_DIRS
+# puts it in QSettings' fallback chain (after the user's own
+# ~/.config/qt{5,6}ct/, which XDE never writes) without touching ~/.config.
+if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -d "$XDG_RUNTIME_DIR" ]; then
+  mkdir -p "$XDG_RUNTIME_DIR/xde/qt-config" 2>/dev/null || true
+  case ":${XDG_CONFIG_DIRS:-}:" in
+    *":$XDG_RUNTIME_DIR/xde/qt-config:"*) ;;
+    *) export XDG_CONFIG_DIRS="$XDG_RUNTIME_DIR/xde/qt-config:${XDG_CONFIG_DIRS:-/etc/xdg}" ;;
+  esac
+fi
+# Enable the qtct platform theme only when a qt5ct/qt6ct plugin is actually
+# installed: naming a missing platform theme makes Qt log a warning and fall
+# back to its default theme, which is survivable but noisy and would also
+# shadow the GTK-based default that follows the session font/icon/dark
+# settings. A single value covers both Qt majors — the qt6ct plugin also
+# answers to the "qt5ct" name, while qt5ct only answers to "qt5ct" — so
+# "qt5ct" themes Qt5 and Qt6 apps alike, and whichever major lacks its
+# plugin simply falls back. A user-provided value is never overwritten.
+if [ -z "${QT_QPA_PLATFORMTHEME:-}" ]; then
+  if command -v qt6ct >/dev/null 2>&1 || command -v qt5ct >/dev/null 2>&1 \
+     || compgen -G '/usr/lib/*/qt[56]/plugins/platformthemes/libqt[56]ct.so' >/dev/null \
+     || compgen -G '/usr/lib/qt[56]/plugins/platformthemes/libqt[56]ct.so' >/dev/null \
+     || compgen -G '/usr/lib64/qt[56]/plugins/platformthemes/libqt[56]ct.so' >/dev/null; then
+    export QT_QPA_PLATFORMTHEME="qt5ct"
+  fi
+fi
+# Electron: native Wayland (system decorations where the app allows them,
+# correct scaling/IME) instead of XWayland. Honoured by Electron < 38;
+# Electron >= 38 removed the variable and defaults to Wayland in a Wayland
+# session, so setting it is harmless there. Dark/light needs no variable:
+# Chromium/Electron follow the portal color-scheme that xde-appearance-apply
+# flips. A user-provided value (e.g. =x11 for a broken app) wins.
+export ELECTRON_OZONE_PLATFORM_HINT="${ELECTRON_OZONE_PLATFORM_HINT:-auto}"
+
 # One-time read-only seed of user preferences from Ubuntu ~/.config/dconf/user -> isolated user-db:xde.
 # Never modifies ~/.config/dconf/user; strips Ubuntu extension keys and button-layout so XDE owns them.
+# Wallpaper and cursor keys are also stripped: the XDE system-db defaults
+# (XDE light/dark wallpaper pair, XDE cursor theme) should be what a first XDE
+# session shows, instead of the seeded Ubuntu values shadowing them. Anything
+# the user changes inside the XDE session afterwards is stored in user-db:xde
+# and persists; the Ubuntu session is never touched.
 SEED_MARK="${XDG_CONFIG_HOME:-$HOME/.config}/xde-dconf-seeded-v2"
 UBUNTU_DB="${XDG_CONFIG_HOME:-$HOME/.config}/dconf/user"
 if [ ! -f "$SEED_MARK" ] && [ -f "$UBUNTU_DB" ] && command -v dconf >/dev/null 2>&1; then
@@ -25,12 +66,16 @@ if [ ! -f "$SEED_MARK" ] && [ -f "$UBUNTU_DB" ] && command -v dconf >/dev/null 2
       skip = ($0 ~ /^\[org\/gnome\/shell\/extensions(\/|\])/)
       in_shell = ($0 == "[org/gnome/shell]")
       in_wm = ($0 == "[org/gnome/desktop/wm/preferences]")
+      in_bg = ($0 == "[org/gnome/desktop/background]")
+      in_iface = ($0 == "[org/gnome/desktop/interface]")
       if (!skip) print
       next
     }
     skip { next }
     in_shell && ($0 ~ /^(enabled-extensions|disabled-extensions|disable-user-extensions)=/) { next }
     in_wm && ($0 ~ /^button-layout=/) { next }
+    in_bg && ($0 ~ /^(picture-uri|picture-uri-dark)=/) { next }
+    in_iface && ($0 ~ /^(cursor-theme|cursor-size)=/) { next }
     { print }
   ' | DCONF_PROFILE=xde dconf load / 2>/dev/null; then
     if [ -n "$XDE_OWN_BACKUP" ]; then
@@ -43,7 +88,21 @@ fi
 
 if command -v dbus-update-activation-environment >/dev/null 2>&1; then
   dbus-update-activation-environment --systemd \
-    DCONF_PROFILE XDE_SESSION XDG_DATA_DIRS GI_TYPELIB_PATH LD_LIBRARY_PATH || true
+    DCONF_PROFILE XDE_SESSION XDG_DATA_DIRS GI_TYPELIB_PATH LD_LIBRARY_PATH \
+    XDG_CONFIG_DIRS QT_QPA_PLATFORMTHEME ELECTRON_OZONE_PLATFORM_HINT || true
+fi
+
+# Appearance watcher: applies light/dark switches to already-running managed
+# GTK apps (runtime CSS copies + color-scheme/gtk-theme flips; see
+# xde-appearance-apply). It exits when this process — which execs into
+# gnome-session below, keeping the same PID — dies. Guarded on the helper
+# being installed so a partial install still starts a session.
+if [ -x /usr/local/libexec/xde-appearance-apply ]; then
+  # One-shot first so the GTK CSS copies and the Qt config exist before
+  # gnome-session autostarts any app; the watcher then handles flips.
+  /usr/local/libexec/xde-appearance-apply >/dev/null 2>&1 || true
+  XDE_APPEARANCE_PARENT="$$" /usr/local/libexec/xde-appearance-apply --watch \
+    >/dev/null 2>&1 &
 fi
 
 exec /usr/bin/gnome-session --session=xde

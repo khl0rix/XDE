@@ -1,0 +1,256 @@
+#!/usr/bin/env bash
+# XDE appearance applier — makes light/dark switches reach already-running
+# managed GTK apps, not just newly launched ones.
+#
+# How it works:
+#   1. xde-gtk-launch bind-mounts a per-session runtime copy of the XDE GTK
+#      stylesheet ($XDG_RUNTIME_DIR/xde/gtk-{3,4}.css) over
+#      ~/.config/gtk-{3,4}.0/gtk.css inside each managed app. This script
+#      rewrites that copy IN PLACE (same inode: never rename over it, a bind
+#      mount pins the inode it was created from), so running apps see the new
+#      stylesheet content through their existing mount.
+#   2. It then flips org.gnome.desktop.interface color-scheme and gtk-theme
+#      (only when they differ). Running GTK/libadwaita apps watch those
+#      settings and reload their CSS providers, which re-reads the mounted
+#      gtk.css. (xde-gtk-launch deliberately no longer pins GTK_THEME in the
+#      environment, since an env pin would block this live reload.)
+#   3. Wallpaper: picture-uri/picture-uri-dark defaults already point at the
+#      XDE light/dark pair and GNOME Shell selects by color-scheme. This
+#      script only re-asserts the pair when the current wallpaper already is
+#      an XDE one; a user-chosen wallpaper is never overridden.
+#   4. Qt: regenerates the session-scoped qt5ct/qt6ct configuration under
+#      $XDG_RUNTIME_DIR/xde/qt-config/{qt5ct,qt6ct}/ (palette from
+#      themes/qt/xde-{dark,light}.conf, session font and icon theme).
+#      xde-session-start prepends that directory to XDG_CONFIG_DIRS, and
+#      qt5ct/qt6ct read their config through QSettings, whose fallback chain
+#      is ~/.config/qt{5,6}ct/ first, then each XDG_CONFIG_DIRS entry — the
+#      same mechanism distributions use for /etc/xdg/qt{5,6}ct/*.conf. So the
+#      XDE config applies only inside the XDE session, a user's own
+#      ~/.config/qt{5,6}ct/qt{5,6}ct.conf still wins per key and is never
+#      written, and nothing is added to the global ~/.config. The scheme copy
+#      and both qtct.conf files are rewritten in place (same inode) on a
+#      flip, which is what qtct's config watcher observes in running apps;
+#      apps that do not reload pick the new palette up at next launch.
+#      Electron/Chromium need no file here: they follow the color-scheme key
+#      flipped in step 2 through the xdg-desktop-portal Settings interface.
+#
+# Usage:
+#   xde-appearance-apply [light|dark|system]   one-shot apply (default: read
+#                                              org.xde.desktop appearance-mode)
+#   xde-appearance-apply --watch               apply now, then poll
+#                                              appearance-mode/color-scheme and
+#                                              re-apply on change; exits when
+#                                              the session parent process dies
+#
+# Persistent mode changes belong in the appearance-mode / color-scheme keys
+# (Control Center); an explicit argument here is a one-shot override that the
+# watcher will supersede on its next poll.
+set -uo pipefail
+
+export DCONF_PROFILE="xde"
+
+XDE_GTK_CONFIG_DIR="${XDE_GTK_CONFIG_DIR:-/usr/local/share/xde/config}"
+XDE_QT_SCHEME_DIR="${XDE_QT_SCHEME_DIR:-/usr/local/share/xde/config/qt/colors}"
+XDE_WALLPAPER_LIGHT="file:///usr/local/share/xde/backgrounds/xde-light.png"
+XDE_WALLPAPER_DARK="file:///usr/local/share/xde/backgrounds/xde-dark.png"
+
+runtime_dir() {
+  # Only trust the per-user runtime dir; without it there is no safe shared
+  # location for the CSS copies and running apps keep their launch-time CSS.
+  [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -d "$XDG_RUNTIME_DIR" ] || return 1
+  printf '%s/xde' "$XDG_RUNTIME_DIR"
+}
+
+gsettings_get() {
+  command -v gsettings >/dev/null 2>&1 || return 1
+  gsettings get "$1" "$2" 2>/dev/null
+}
+
+# resolve_mode [requested] -> prints light|dark
+resolve_mode() {
+  local requested="${1:-}" appearance scheme
+  case "$requested" in
+    light|dark) printf '%s' "$requested"; return 0 ;;
+  esac
+  appearance="$(gsettings_get org.xde.desktop appearance-mode || echo "'system'")"
+  appearance="${appearance//\'/}"
+  case "$appearance" in
+    light|dark) printf '%s' "$appearance"; return 0 ;;
+  esac
+  # appearance-mode=system (or unreadable): follow the GNOME color scheme.
+  scheme="$(gsettings_get org.gnome.desktop.interface color-scheme || echo "'prefer-dark'")"
+  scheme="${scheme//\'/}"
+  case "$scheme" in
+    prefer-light|default) printf 'light' ;;
+    *) printf 'dark' ;;
+  esac
+}
+
+# sync_css <source> <runtime-copy>: update the copy in place (same inode) so
+# existing bwrap bind mounts and GTK file monitors observe the new content.
+sync_css() {
+  local src="$1" dest="$2"
+  [ -f "$src" ] || return 0
+  [ -L "$dest" ] && rm -f "$dest"
+  if [ -f "$dest" ] && cmp -s "$src" "$dest"; then
+    return 0
+  fi
+  cat "$src" > "$dest" 2>/dev/null || true
+}
+
+# write_in_place <dest>: stdin becomes dest's content, same inode (never
+# rename over it), skipped when identical. Used for the generated Qt config
+# so qtct's file watcher in running apps sees a content change, and so the
+# file stays valid if a launcher ever bind-mounts it like the GTK CSS.
+write_in_place() {
+  local dest="$1" tmp
+  tmp="$(mktemp 2>/dev/null)" || { cat >/dev/null; return 0; }
+  cat > "$tmp"
+  [ -L "$dest" ] && rm -f "$dest"
+  if [ ! -f "$dest" ] || ! cmp -s "$tmp" "$dest"; then
+    cat "$tmp" > "$dest" 2>/dev/null || true
+  fi
+  rm -f "$tmp"
+}
+
+# qtct_conf <5|6> <mode> <scheme-path> <icon-theme> <font-family> <font-size>
+# Prints a qt5ct/qt6ct configuration. Fusion is Qt's built-in palette-driven
+# style: it needs no extra package (unlike Kvantum/Adwaita-qt) and is what
+# makes the custom palette visible. standard_dialogs stays "default" rather
+# than xdgdesktopportal/gtk3 so file dialogs cannot break when the portal or
+# GTK platform-theme plugin is absent. The QFont string weight field differs
+# by Qt major (Qt5 normal=50, Qt6 normal=400). Only the family is named;
+# CJK fallback to Noto Sans CJK SC happens through fontconfig, as in GTK.
+qtct_conf() {
+  local major="$1" mode="$2" scheme="$3" icon="$4" family="$5" size="$6" weight
+  if [ "$major" = "6" ]; then weight=400; else weight=50; fi
+  cat <<EOF
+; XDE session Qt configuration ($mode) — generated by xde-appearance-apply
+; on every appearance change; do not edit. Lives in the session runtime dir
+; and is found via XDG_CONFIG_DIRS; ~/.config/qt${major}ct/qt${major}ct.conf
+; (never written by XDE) takes precedence per key when present.
+[Appearance]
+color_scheme_path=$scheme
+custom_palette=true
+icon_theme=$icon
+standard_dialogs=default
+style=Fusion
+
+[Fonts]
+fixed="Monospace,$size,-1,5,$weight,0,0,0,0,0"
+general="$family,$size,-1,5,$weight,0,0,0,0,0"
+
+[Interface]
+activate_item_on_single_click=false
+buttonbox_layout=1
+cursor_flash_time=1000
+dialog_buttons_have_icons=false
+double_click_interval=400
+menus_have_icons=false
+show_shortcuts_in_context_menus=true
+toolbutton_style=4
+underline_shortcut=false
+wheel_scroll_lines=3
+EOF
+}
+
+# apply_qt <mode> <runtime-dir>: refresh the session qt5ct/qt6ct config.
+# No-op when the installed schemes are absent (partial install), so a broken
+# package degrades to Qt's default theme instead of a dangling scheme path.
+apply_qt() {
+  local mode="$1" dir="$2" scheme_src scheme_copy icon font family size major
+  scheme_src="$XDE_QT_SCHEME_DIR/xde-$mode.conf"
+  [ -f "$scheme_src" ] || return 0
+  mkdir -p "$dir/qt-config/qt5ct" "$dir/qt-config/qt6ct" "$dir/qt-config/colors" 2>/dev/null || return 0
+  scheme_copy="$dir/qt-config/colors/xde-current.conf"
+  sync_css "$scheme_src" "$scheme_copy"
+  [ -f "$scheme_copy" ] || return 0
+
+  # Follow the session's own icon theme and font (dconf profile xde) so Qt
+  # matches GTK even after the user changes them inside the XDE session.
+  icon="$(gsettings_get org.gnome.desktop.interface icon-theme || true)"
+  icon="${icon//\'/}"
+  case "$icon" in ''|*[!A-Za-z0-9._-]*) icon="Yaru" ;; esac
+  font="$(gsettings_get org.gnome.desktop.interface font-name || true)"
+  font="${font//\'/}"
+  family="${font% *}"; size="${font##* }"
+  case "$size" in ''|*[!0-9]*) family="Inter"; size=10 ;; esac
+  case "$family" in ''|*[,\"\']*) family="Inter" ;; esac
+
+  for major in 5 6; do
+    qtct_conf "$major" "$mode" "$scheme_copy" "$icon" "$family" "$size" \
+      | write_in_place "$dir/qt-config/qt${major}ct/qt${major}ct.conf"
+  done
+}
+
+set_setting_if_diff() {
+  # set_setting_if_diff <schema> <key> <value>
+  local current
+  command -v gsettings >/dev/null 2>&1 || return 0
+  current="$(gsettings_get "$1" "$2" || true)"
+  [ "$current" = "'$3'" ] && return 0
+  gsettings set "$1" "$2" "$3" 2>/dev/null || true
+}
+
+apply_mode() {
+  local mode="$1" css_name scheme theme dir uri uri_dark
+  if [ "$mode" = "light" ]; then
+    css_name="light.css"; scheme="prefer-light"; theme="Yaru-blue"
+  else
+    css_name="gtk.css"; scheme="prefer-dark"; theme="Yaru-blue-dark"
+  fi
+
+  if dir="$(runtime_dir)"; then
+    mkdir -p "$dir" 2>/dev/null || true
+    sync_css "$XDE_GTK_CONFIG_DIR/gtk-3.0/$css_name" "$dir/gtk-3.css"
+    sync_css "$XDE_GTK_CONFIG_DIR/gtk-4.0/$css_name" "$dir/gtk-4.css"
+    apply_qt "$mode" "$dir"
+  fi
+
+  # Flip settings after the CSS copies so the reload they trigger reads the
+  # new stylesheet, not the old one.
+  set_setting_if_diff org.gnome.desktop.interface color-scheme "$scheme"
+  set_setting_if_diff org.gnome.desktop.interface gtk-theme "$theme"
+
+  # Wallpaper pair: only when the current wallpaper is already an XDE one.
+  uri="$(gsettings_get org.gnome.desktop.background picture-uri || true)"
+  uri_dark="$(gsettings_get org.gnome.desktop.background picture-uri-dark || true)"
+  case "$uri $uri_dark" in
+    *"/usr/local/share/xde/backgrounds/xde-light.png"*|*"/usr/local/share/xde/backgrounds/xde-dark.png"*)
+      set_setting_if_diff org.gnome.desktop.background picture-uri "$XDE_WALLPAPER_LIGHT"
+      set_setting_if_diff org.gnome.desktop.background picture-uri-dark "$XDE_WALLPAPER_DARK"
+      ;;
+  esac
+}
+
+watch_mode() {
+  local parent="${XDE_APPEARANCE_PARENT:-$PPID}" dir last="" mode
+  # Single instance per session runtime dir (when flock is available).
+  if dir="$(runtime_dir)" && command -v flock >/dev/null 2>&1; then
+    mkdir -p "$dir" 2>/dev/null || true
+    exec 9>"$dir/appearance-watch.lock" || true
+    flock -n 9 || exit 0
+  fi
+  # Poll both keys: appearance-mode is the Control Center switch, and
+  # color-scheme matters when appearance-mode=system. Two gsettings reads
+  # every 2s is negligible, and apply_mode is idempotent. The watcher exits
+  # with the session parent so watchers do not accumulate across logins.
+  while :; do
+    if [ "$parent" -gt 1 ] 2>/dev/null && ! kill -0 "$parent" 2>/dev/null; then
+      break
+    fi
+    mode="$(resolve_mode)"
+    if [ "$mode" != "$last" ]; then
+      apply_mode "$mode"
+      last="$mode"
+    fi
+    sleep 2
+  done
+}
+
+case "${1:-}" in
+  --watch) watch_mode ;;
+  light|dark|system|"") apply_mode "$(resolve_mode "${1:-}")" ;;
+  -h|--help) sed -n '2,47p' "$0" ;;
+  *) echo "usage: $0 [light|dark|system|--watch]" >&2; exit 2 ;;
+esac

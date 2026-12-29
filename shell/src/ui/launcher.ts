@@ -1,5 +1,6 @@
-import { animationsEnabled } from '../core/animationPolicy.js';
-import { settle } from '../compositor/timing.js';
+import { animationsEnabled, getAnimationSoftness } from '../core/animationPolicy.js';
+import { springInterruptDurationMs, springParamsFor } from '../core/springTable.js';
+import { cancelActorMotion, runPresetSpring } from '../compositor/motion.js';
 import { PointerDrag } from './pointerDrag.js';
 import type { XdeDock } from './dock.js';
 import Clutter from 'gi://Clutter';
@@ -14,6 +15,7 @@ import * as AppFavorites from 'resource:///org/gnome/shell/ui/appFavorites.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { isActorAlive, SafeModalGrab, trackActor } from '../core/actorSafe.js';
 import { MaterialTier } from '../core/config.js';
+import { attachGel } from '../compositor/gel.js';
 import { GlassManager } from '../compositor/glassManager.js';
 
 interface CategorySpec {
@@ -97,13 +99,17 @@ export function getVisibleInstalledApps(): any[] {
 }
 
 /**
- * macOS Tahoe Floating Applications Launcher — 1:1 parity with `macos-apps-launcher@local`.
+ * macOS 27 Floating Applications Launcher — 1:1 parity with `macos-apps-launcher@local`.
  *
  * - Strictly centered inside `workArea` (`740 × 508` responsive card + cached exterior soft shadow halo).
- * - Exact original open animation: `pivot(0.5, 0.5)`, `scale 0.92 -> 1.012 -> 1.00`, `ty +12 -> -2 -> 0`
- *   (`195ms EASE_OUT_CUBIC` + `140ms EASE_OUT_CUBIC` settle) + `170ms` fade, seamlessly interruptible!
- * - Exact original close animation: immediate `SafeModalGrab.release()` + `reactive = false`,
- *   `235ms EASE_OUT_CUBIC` `Shell.BlurEffect('dissolve-blur')` `radius 0 -> 22`, `scale 0.94`, `ty +6`, `opacity -> 0`.
+ * - Open animation: AppsBloom spring (0.42/0.72, Softness-aware),
+ *   `pivot(0.5, 0.5)`, `scale 0.92 -> 1.00` with the spring's own ~3.8%
+ *   overshoot past 1 (replacing the old hand-tuned 1.012 two-stage ease),
+ *   `ty +12 -> 0`, overlay fade leading the spring; interruptible from
+ *   the live transform when reopening mid-close.
+ * - Close animation: immediate `SafeModalGrab.release()` + `reactive = false`,
+ *   PopoverDissolve spring (0.24/1.0) driving `Shell.BlurEffect('dissolve-blur')`
+ *   `radius 0 -> 22`, `scale -> 0.94`, `ty -> +6`, `opacity -> 0`.
  * - Top frequent-apps row + divider + A-Z grid, Grid/2-col List toggle, `Tab` category cycling,
  *   IBus composition guard, and right-click Pin/Unpin to Dock with OSD feedback.
  */
@@ -410,12 +416,13 @@ export class XdeLauncher {
             style_class: 'macos-apps-tile-box',
             x_align: Clutter.ActorAlign.CENTER,
         });
-        box.add_child(new St.Bin({
+        const iconBin = new St.Bin({
             child: app.create_icon_texture(GRID_ICON_SIZE),
             style_class: 'macos-apps-tile-icon',
             x_align: Clutter.ActorAlign.CENTER,
             y_align: Clutter.ActorAlign.CENTER,
-        }));
+        });
+        box.add_child(iconBin);
         const lbl = new St.Label({
             text: app.get_name(),
             style_class: 'macos-apps-tile-label',
@@ -434,6 +441,9 @@ export class XdeLauncher {
             reactive: true,
             x_expand: true,
         });
+        // Gel on the icon; capture phase because _attachAppActions stops
+        // the primary press in captured-event for drag-to-Dock.
+        attachGel(tile, { target: iconBin, eventPhase: 'capture' });
         this._attachAppActions(tile, app);
         return tile;
     }
@@ -444,11 +454,12 @@ export class XdeLauncher {
             x_expand: true,
             y_align: Clutter.ActorAlign.CENTER,
         });
-        inner.add_child(new St.Bin({
+        const iconBin = new St.Bin({
             child: app.create_icon_texture(LIST_ICON_SIZE),
             style_class: 'macos-apps-list-icon',
             y_align: Clutter.ActorAlign.CENTER,
-        }));
+        });
+        inner.add_child(iconBin);
         const txt = new St.BoxLayout({ vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER });
         const title = new St.Label({ text: app.get_name(), style_class: 'macos-apps-list-name' });
         title.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
@@ -470,6 +481,7 @@ export class XdeLauncher {
             reactive: true,
             x_expand: true,
         });
+        attachGel(rowBtn, { target: iconBin, eventPhase: 'capture' });
         this._attachAppActions(rowBtn, app);
         return rowBtn;
     }
@@ -626,6 +638,8 @@ export class XdeLauncher {
 
     private _clearDissolve(keepBlur = false): void {
         if (isActorAlive(this._card)) {
+            // The bloom/dissolve spring timeline lives on the card.
+            cancelActorMotion(this._card);
             this._card.remove_all_transitions();
             if (!keepBlur)
                 try { this._card.remove_effect_by_name?.('dissolve-blur'); } catch { /* ignore */ }
@@ -670,25 +684,27 @@ export class XdeLauncher {
 
         const freshOpen = !this._overlay.visible;
         const animate = animationsEnabled();
+        // Capture the live transform before _clearDissolve cancels the
+        // close spring: reopening mid-dissolve blooms from exactly where
+        // the card currently is (scale/ty/overlay opacity/blur radius).
+        const blurFx = this._card.get_effect?.('dissolve-blur');
+        const startScale = freshOpen || !animate ? (animate ? 0.92 : 1.0) : this._card.scale_x;
+        const startTy = freshOpen || !animate ? (animate ? 12 : 0) : this._card.translation_y;
+        const startOverlayOpacity = freshOpen || !animate
+            ? (animate ? 0 : 255) : this._overlay.opacity;
+        const startBlur = freshOpen || !animate ? 0 : Math.max(0, blurFx?.radius ?? 0);
         this._overlay.remove_transition('opacity');
         this._clearDissolve(!freshOpen && animate);
 
-        if (freshOpen) {
-            this._overlay.opacity = animate ? 0 : 255;
+        if (freshOpen)
             this._card.opacity = 255;
-        }
-        if (freshOpen || !animate) {
-            this._card.set_pivot_point(0.5, 0.5);
-            this._card.set({
-                scale_x: animate ? 0.92 : 1.0,
-                scale_y: animate ? 0.92 : 1.0,
-                translation_y: animate ? 12 : 0,
-            });
-            this._shadow.set_pivot_point(0.5, 0.5);
-            this._shadow.set({
-                scale_x: animate ? 0.92 : 1.0,
-                scale_y: animate ? 0.92 : 1.0,
-                translation_y: animate ? 12 : 0,
+        this._overlay.opacity = startOverlayOpacity;
+        for (const actor of [this._card, this._shadow]) {
+            actor.set_pivot_point(0.5, 0.5);
+            actor.set({
+                scale_x: startScale,
+                scale_y: startScale,
+                translation_y: startTy,
             });
         }
 
@@ -705,53 +721,44 @@ export class XdeLauncher {
             return;
         }
 
-        const remRatio = Math.max(0.28, (255 - this._overlay.opacity) / 255);
-        const fadeDur = Math.round(170 * remRatio);
-        const cardDur = Math.round(195 * remRatio);
-
-        if (this._card.get_effect?.('dissolve-blur')) {
-            this._card.ease_property('@effects.dissolve-blur.radius', 0, {
-                duration: fadeDur,
-                mode: settle,
-                onComplete: () => {
-                    if (this._isOpen && isActorAlive(this._card))
-                        try { this._card.remove_effect_by_name('dissolve-blur'); } catch { /* ignore */ }
-                },
-            });
-        }
-
-        this._overlay.ease({
-            opacity: 255,
-            duration: fadeDur,
-            mode: settle,
-        });
-
-        const targetScale = freshOpen ? 1.012 : 1.0;
-        const targetY = freshOpen ? -2 : 0;
-        const animateActor = (actor: any, isCard: boolean) => {
-            actor.ease({
-                scale_x: targetScale,
-                scale_y: targetScale,
-                translation_y: targetY,
-                duration: cardDur,
-                mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
-                onComplete: () => {
-                    if (!this._isOpen || !isActorAlive(actor)) return;
-                    if (isCard)
-                        try { actor.remove_effect_by_name('dissolve-blur'); } catch { /* ignore */ }
-                    if (!freshOpen) return;
-                    actor.ease({
-                        scale_x: 1.0,
-                        scale_y: 1.0,
-                        translation_y: 0,
-                        duration: 140,
-                        mode: settle,
-                    });
-                },
-            });
-        };
-        animateActor(this._shadow, false);
-        animateActor(this._card, true);
+        // AppsBloom spring drives card + shadow + overlay + blur from one
+        // timeline (on the card), so they can never drift apart. The
+        // spring overshoots scale past 1 by ~0.3% (3.8% of the 0.08
+        // travel) — the bloom settle the old two-stage ease faked.
+        const remaining = Math.max(
+            (255 - startOverlayOpacity) / 255,
+            Math.min(1, Math.abs(1 - startScale) / 0.08),
+        );
+        const duration = springInterruptDurationMs(
+            springParamsFor('AppsBloom', getAnimationSoftness()), remaining);
+        const card = this._card;
+        const shadow = this._shadow;
+        const overlay = this._overlay;
+        runPresetSpring(card, 'AppsBloom', s => {
+            const scale = startScale + (1 - startScale) * s;
+            const ty = startTy * (1 - s);
+            for (const actor of [card, shadow]) {
+                if (!isActorAlive(actor)) continue;
+                actor.set_scale(scale, scale);
+                actor.translation_y = ty;
+            }
+            if (isActorAlive(overlay))
+                overlay.opacity = Math.round(startOverlayOpacity +
+                    (255 - startOverlayOpacity) * Math.min(1, Math.max(0, s) * 1.7));
+            if (blurFx && startBlur > 0) {
+                try { blurFx.radius = startBlur * Math.max(0, 1 - s); } catch { /* ignore */ }
+            }
+        }, () => {
+            if (!this._isOpen) return;
+            for (const actor of [card, shadow]) {
+                if (isActorAlive(actor))
+                    actor.set({ scale_x: 1.0, scale_y: 1.0, translation_y: 0 });
+            }
+            if (isActorAlive(overlay))
+                overlay.opacity = 255;
+            if (isActorAlive(card))
+                try { card.remove_effect_by_name('dissolve-blur'); } catch { /* ignore */ }
+        }, { durationMs: duration });
     }
 
     public close(animate = true): void {
@@ -768,6 +775,13 @@ export class XdeLauncher {
         this._overlay.reactive = false;
         this._grab.release();
 
+        // Capture the live bloom transform before cancelling it: closing
+        // mid-bloom dissolves from exactly where the card is.
+        const startScale = isActorAlive(this._card) ? this._card.scale_x : 1;
+        const startTy = isActorAlive(this._card) ? this._card.translation_y : 0;
+        const startOverlayOpacity = this._overlay.opacity;
+        const existingBlur = this._card.get_effect?.('dissolve-blur');
+        const startBlur = Math.max(0, existingBlur?.radius ?? 0);
         this._overlay.remove_transition('opacity');
         this._clearDissolve(true);
 
@@ -777,45 +791,44 @@ export class XdeLauncher {
             return;
         }
 
-        if (!this._card.get_effect?.('dissolve-blur')) {
-            this._card.add_effect_with_name('dissolve-blur', new Shell.BlurEffect({
+        let blurFx = existingBlur;
+        if (!blurFx) {
+            blurFx = new Shell.BlurEffect({
                 mode: Shell.BlurMode.ACTOR,
                 radius: 0,
                 brightness: 1,
-            }));
+            });
+            this._card.add_effect_with_name('dissolve-blur', blurFx);
         }
 
-        const remRatio = Math.max(0.25, this._overlay.opacity / 255);
-        const closeDur = Math.round(235 * remRatio);
-        this._card.ease({
-            scale_x: 0.94,
-            scale_y: 0.94,
-            translation_y: 6,
-            duration: closeDur,
-            mode: settle,
-        });
-        this._shadow.ease({
-            scale_x: 0.94,
-            scale_y: 0.94,
-            translation_y: 6,
-            duration: closeDur,
-            mode: settle,
-        });
-        this._card.ease_property('@effects.dissolve-blur.radius', 22, {
-            duration: closeDur,
-            mode: settle,
-        });
-        this._overlay.ease({
-            opacity: 0,
-            duration: closeDur,
-            mode: settle,
-            onComplete: () => {
-                if (!this._isOpen && isActorAlive(this._overlay)) {
-                    this._overlay.hide();
-                    this._clearDissolve(false);
-                }
-            },
-        });
+        const remaining = Math.max(
+            startOverlayOpacity / 255,
+            Math.min(1, Math.abs(startScale - 0.94) / 0.06),
+        );
+        const duration = springInterruptDurationMs(
+            springParamsFor('PopoverDissolve', getAnimationSoftness()), remaining);
+        const card = this._card;
+        const shadow = this._shadow;
+        const overlay = this._overlay;
+        runPresetSpring(card, 'PopoverDissolve', s => {
+            const scale = startScale + (0.94 - startScale) * s;
+            const ty = startTy + (6 - startTy) * s;
+            for (const actor of [card, shadow]) {
+                if (!isActorAlive(actor)) continue;
+                actor.set_scale(scale, scale);
+                actor.translation_y = ty;
+            }
+            if (isActorAlive(overlay))
+                overlay.opacity = Math.round(
+                    startOverlayOpacity * (1 - Math.min(1, Math.max(0, s) * 1.25)));
+            try { blurFx.radius = startBlur + (22 - startBlur) * Math.min(1, Math.max(0, s)); }
+            catch { /* ignore */ }
+        }, () => {
+            if (!this._isOpen && isActorAlive(overlay)) {
+                overlay.hide();
+                this._clearDissolve(false);
+            }
+        }, { durationMs: duration });
     }
 
     public toggle(): void {

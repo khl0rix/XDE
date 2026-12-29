@@ -1,6 +1,11 @@
 //! XDE Liquid Glass v6 — Unified Global Convex Lens & Directional Top/Bottom Fresnel Material System.
 //!
-//! 100% colorless (`tint = 0`, `adaptive_frost = 0` — ZERO blue/grey paint wash):
+//! macOS 27 Golden Gate readability direction: the default (BalancedClear) and Frosted
+//! clarity modes carry a neutral dark-grey `tint` so labels stay legible over busy
+//! backdrops; only UltraClear stays near-tint-free (`tint = 0`). The Dock lens tier
+//! (CrystalClearLens) takes half the tint so icons do not grey out. See
+//! `preset_with_clarity` for the per-mode values; the shell's continuous tint slider
+//! can override them at runtime via the bridge setter.
 //! - `fresnel_angle = 1.57324 rad` (`(0.14 + 90.0) * π / 180`), strictly matching original
 //!   `blur-my-shell/effects/refraction/refraction.js` so luminous white inner + crisp black outer
 //!   hairlines illuminate TOP & BOTTOM edges and taper smoothly through the corners!
@@ -29,9 +34,11 @@ pub enum MaterialTier {
 pub enum GlassClarityMode {
     /// Pure water-clear optical crystal with near-zero blur
     UltraClear = 0,
-    /// Recommended default: Colorless crystal-clear refractive macOS Tahoe Liquid Glass
+    /// Recommended default: macOS 27 Golden Gate Liquid Glass — refractive, with a
+    /// neutral readability tint (see `preset_with_clarity`) instead of a
+    /// fully transparent look
     BalancedClear = 1,
-    /// Colorless frosted glass with stronger blur for busy bright backgrounds
+    /// Neutral-tinted frosted glass with stronger blur/tint for busy bright backgrounds
     Frosted = 2,
 }
 
@@ -77,7 +84,7 @@ pub struct GlassMaterialConfig {
 impl GlassMaterialConfig {
     pub const fn preset(tier: MaterialTier) -> Self {
         match tier {
-            // Tier 0: Dock — crystal-clear colorless global convex stadium lens (`blur_radius: 2.2`,
+            // Tier 0: Dock — crystal-clear global convex stadium lens (`blur_radius: 2.2`,
             // global distortion with ZERO center-to-edge crease, TOP & BOTTOM white+black hairlines!)
             MaterialTier::CrystalClearLens => Self {
                 blur_radius: 2.2,
@@ -155,7 +162,7 @@ impl GlassMaterialConfig {
             },
 
             // Tier 2: Frosted Liquid Glass (IBus IME, Panel left menus/submenus, Desktop/Dock/Nautilus
-            // context menus, Wi-Fi/Battery popovers, Notifications) — colorless smooth optical frost!
+            // context menus, Wi-Fi/Battery popovers, Notifications) — smooth optical frost!
             MaterialTier::FrostedLiquidGlass => Self {
                 blur_radius: 16.0,
                 saturation_mul: 1.06,
@@ -280,6 +287,25 @@ impl GlassMaterialConfig {
             MaterialTier::DeepAtmosphericGlass => 0.90,
             _ => 0.0,
         };
+        // macOS 27 readability tint: mix toward a neutral dark grey (same colour
+        // direction as the bridge's opaque reduce-transparency fallback,
+        // 0.16/0.16/0.17). UltraClear stays tint-free; the default BalancedClear
+        // gets a moderate tint and Frosted a stronger one. The Dock lens tier
+        // takes half so icons sitting on it do not grey out.
+        let base_tint = match clarity {
+            GlassClarityMode::UltraClear => 0.0,
+            GlassClarityMode::BalancedClear => 0.19,
+            GlassClarityMode::Frosted => 0.34,
+        };
+        m.tint = if tier == MaterialTier::CrystalClearLens {
+            base_tint * 0.5
+        } else {
+            base_tint
+        };
+        m.tint_r = 0.16;
+        m.tint_g = 0.16;
+        m.tint_b = 0.17;
+        m.tint_a = 1.0;
         match clarity {
             GlassClarityMode::UltraClear => {
                 m.blur_radius = (m.blur_radius * 0.45).max(1.2);
@@ -323,7 +349,24 @@ mod tests {
                 assert!(m.carve_depth >= 0.0 && m.carve_depth <= 0.85);
                 assert!(m.saturation_mul >= 0.8 && m.saturation_mul <= 1.5);
                 assert_eq!(m.adaptive_frost > 0.0, matches!(tier, MaterialTier::FrostedLiquidGlass | MaterialTier::CapsuleLiquidGlass | MaterialTier::DeepAtmosphericGlass));
-                assert_eq!(m.tint, 0.0, "Liquid Glass must stay 100% colorless");
+                // macOS 27 readability tint: ultra ~0, default > 0, frosted > default;
+                // Dock lens tier takes half the tint of the other tiers.
+                let base_tint = match clarity {
+                    GlassClarityMode::UltraClear => 0.0,
+                    GlassClarityMode::BalancedClear => 0.19,
+                    GlassClarityMode::Frosted => 0.34,
+                };
+                let expected_tint = if tier == MaterialTier::CrystalClearLens {
+                    base_tint * 0.5
+                } else {
+                    base_tint
+                };
+                assert!(
+                    (m.tint - expected_tint).abs() < 1e-6,
+                    "tint {m_tint} != expected {expected_tint} for {tier:?}/{clarity:?}",
+                    m_tint = m.tint
+                );
+                assert_eq!((m.tint_r, m.tint_g, m.tint_b, m.tint_a), (0.16, 0.16, 0.17, 1.0));
                 assert!(
                     (m.fresnel_angle - FRESNEL_TOP_BOTTOM_RAD).abs() < 0.02,
                     "Fresnel angle must be vertical (~1.573 rad) for TOP & BOTTOM white+black edges!"
@@ -340,5 +383,20 @@ mod tests {
         );
         assert!(ultra.blur_radius < frosted.blur_radius);
         assert!(ultra.strength > frosted.strength);
+        let balanced = GlassMaterialConfig::preset_with_clarity(
+            MaterialTier::CapsuleLiquidGlass,
+            GlassClarityMode::BalancedClear,
+        );
+        assert!(ultra.tint.abs() < 1e-6, "UltraClear stays tint-free");
+        assert!(balanced.tint > 0.0, "default BalancedClear carries readability tint");
+        assert!(frosted.tint > balanced.tint, "Frosted tints more than BalancedClear");
+        let dock_balanced = GlassMaterialConfig::preset_with_clarity(
+            MaterialTier::CrystalClearLens,
+            GlassClarityMode::BalancedClear,
+        );
+        assert!(
+            (dock_balanced.tint - balanced.tint * 0.5).abs() < 1e-6,
+            "Dock lens tint is halved so icons do not grey out"
+        );
     }
 }

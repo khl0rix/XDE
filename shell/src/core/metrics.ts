@@ -14,7 +14,7 @@ export const metrics = {
     "glassOpacity": 0.8,
     "dockOpacity": 0.66,
     "panel": 26,
-    "cornerScale": 1.15,
+    "cornerScale": 1.0,
     "lampMs": 360,
     "feedbackMs": 110
 } as const;

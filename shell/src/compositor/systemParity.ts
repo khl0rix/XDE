@@ -1,6 +1,7 @@
-import { animationsEnabled } from '../core/animationPolicy.js';
+import { animationsEnabled, getAnimationSoftness } from '../core/animationPolicy.js';
 import { styleNotification } from '../ui/notificationCard.js';
 import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
@@ -10,9 +11,26 @@ import * as BoxPointer from 'resource:///org/gnome/shell/ui/boxpointer.js';
 import * as IBusManager from 'resource:///org/gnome/shell/misc/ibusManager.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
+import * as SystemActions from 'resource:///org/gnome/shell/misc/systemActions.js';
 import { isActorAlive, trackActor } from '../core/actorSafe.js';
+import {
+    LOCK_BLUR_FADE_MS,
+    LOCK_POWER_ACTIONS,
+    LOCK_POWER_ARM_MS,
+    LOCK_ROLE_CLASS,
+    classifyLockActor,
+    lockBlurAt,
+    lockClockFontSize,
+    lockPowerRowPosition,
+} from './lockScreenLogic.js';
+import {
+    OSD_SEGMENT_COUNT,
+    OSD_SEGMENT_WIDTH,
+    osdIconIsMuted,
+    osdSegmentFills,
+} from './osdLogic.js';
 import { MaterialTier } from '../core/config.js';
-import { SpringPreset, springDurationMs, springEval } from '../core/native.js';
+import { springParamsFor, springSettleMs, springValue } from '../core/springTable.js';
 import { GlassManager } from './glassManager.js';
 import { animateNotificationSlideOut, cancelActorMotion, runSpringTimeline } from './motion.js';
 
@@ -39,7 +57,8 @@ const FAST_SEARCH_MAX_PENDING_MS = 750;
  * 1:1 Baked System Behavior & Overlay Glass Parity Module:
  *
  * 1. IBus Rime Candidate Bar: Frosted Liquid Glass + XWayland/Electron 2x coord fix + Rime trim.
- * 2. Label-Free Glass OSD Sliders: Capsule Liquid Glass + centered label-free slider pills.
+ * 2. Label-Free Glass OSD: Capsule Liquid Glass pill with a macOS 16-segment
+ *    level bar (self-drawn cells replacing GNOME's continuous BarLevel).
  * 3. macOS Right-Edge Notification Toast: Frosted Liquid Glass banner + right-edge slide-in/dissolve.
  * 4. Universal System Overlays (`blur-my-shell` popup + screenshot + lockscreen 1:1 parity):
  *    Alt+Tab `.switcher-list`, `.workspace-switcher`, `.modal-dialog`/`.prompt-dialog`/`.run-dialog`,
@@ -59,6 +78,8 @@ export class SystemParity {
     // OSD slider patch refs
     private _origOsdShowWindow: any = null;
     private _glassOsdBoxes = new Set<any>();
+    // Per-OsdWindow segment bar state, keyed by the stock OsdWindow actor.
+    private _osdSegments = new Map<any, { box: any; fills: any[] }>();
 
     // MessageTray toast patch refs
     private _origUpdateShowing: any = null;
@@ -70,6 +91,12 @@ export class SystemParity {
     private _overlaySignals: Array<{ obj: any; id: number }> = [];
     private _lockBlurActors = new Set<any>();
     private _lockSignals: Array<{ obj: any; id: number }> = [];
+    // macOS lock-screen morph state (overlay row + blur fade + dialog refs)
+    private _lockDialog: any = null;
+    private _lockPowerRow: any = null;
+    private _lockFadeId = 0;
+    private _lockArmId = 0;
+    private _lockMorphSignals: Array<{ obj: any; id: number }> = [];
 
     // FastAppSearch parity teardown
     private _undoFastSearch: (() => void) | null = null;
@@ -253,6 +280,85 @@ export class SystemParity {
         }
     }
 
+    /**
+     * Build (once per stock OsdWindow) the macOS 16-segment bar and slot it
+     * where the BarLevel sits, inside the same vbox. Returns null when the
+     * stock actor tree is not the expected shape, in which case the caller
+     * leaves the BarLevel visible as the fallback.
+     */
+    private _ensureOsdSegments(osd: any): { box: any; fills: any[] } | null {
+        const existing = this._osdSegments.get(osd);
+        if (existing && isActorAlive(existing.box))
+            return existing;
+        const levelActor = osd?._level;
+        const parent = levelActor?.get_parent?.();
+        if (!levelActor || !parent || typeof parent.insert_child_at_index !== 'function')
+            return null;
+        try {
+            const box = new St.BoxLayout({
+                style_class: 'xde-osd-segments',
+                x_expand: true,
+                y_align: Clutter.ActorAlign.CENTER,
+            });
+            const fills: any[] = [];
+            for (let i = 0; i < OSD_SEGMENT_COUNT; i++) {
+                const cell = new St.Bin({
+                    style_class: 'xde-osd-segment',
+                    y_align: Clutter.ActorAlign.CENTER,
+                });
+                const fill = new St.Widget({
+                    style_class: 'xde-osd-segment-fill',
+                    x_align: Clutter.ActorAlign.START,
+                });
+                cell.set_child(fill);
+                // Bin may stretch/centre its child by default; the partial
+                // fill must grow from the cell's left edge at fixed width.
+                cell.x_align = Clutter.ActorAlign.START;
+                box.add_child(cell);
+                fills.push(fill);
+            }
+            const siblings = parent.get_children?.() ?? [];
+            parent.insert_child_at_index(box, siblings.indexOf(levelActor) + 1);
+            const state = { box, fills };
+            this._osdSegments.set(osd, state);
+            box.connect?.('destroy', () => {
+                if (this._osdSegments.get(osd) === state)
+                    this._osdSegments.delete(osd);
+            });
+            return state;
+        } catch {
+            return null;
+        }
+    }
+
+    /**
+     * Paint the segment cells for one OSD update. Instant by design: no
+     * transitions on the cells, so reduce-motion never delays the readout
+     * and held-key repeats track 1:1. Returns false if segments are
+     * unavailable and the BarLevel should stay visible instead.
+     */
+    private _updateOsdSegments(osd: any, level: any, maxLevel: any, muted: boolean): boolean {
+        const state = this._ensureOsdSegments(osd);
+        if (!state)
+            return false;
+        const fills = osdSegmentFills(level, maxLevel, muted);
+        state.box.visible = true;
+        for (let i = 0; i < state.fills.length; i++) {
+            const fill = state.fills[i];
+            const fraction = fills[i] ?? 0;
+            fill.visible = fraction > 0;
+            if (fraction > 0)
+                fill.width = Math.max(1, Math.round(OSD_SEGMENT_WIDTH * fraction));
+        }
+        return true;
+    }
+
+    private _hideOsdSegments(osd: any): void {
+        const state = this._osdSegments.get(osd);
+        if (state && isActorAlive(state.box))
+            state.box.visible = false;
+    }
+
     private _patchOsdSliders(): void {
         const mgr = Main.osdWindowManager;
         if (!mgr || this._origOsdShowWindow) return;
@@ -261,6 +367,7 @@ export class SystemParity {
         const origShow = this._origOsdShowWindow;
         const glass = this._glass;
         const glassBoxes = this._glassOsdBoxes;
+        const parity = this;
 
         mgr._showOsdWindow = function (monitorIndex: number, icon: any, label: any, level: any, maxLevel: any) {
             const hasLevel = level !== undefined && level !== null;
@@ -274,9 +381,31 @@ export class SystemParity {
                         glassBoxes.add(hbox);
                         glass.attach(hbox, {
                             tier: MaterialTier.CapsuleLiquidGlass,
-                            cornerRadius: 22,
+                            // 52px-tall capsule (CSS .osd-window), radius = h/2.
+                            cornerRadius: 26,
                             interactivePointer: false,
                         });
+                    }
+                    hbox?.add_style_class_name?.('xde-osd');
+                    osd._level?.add_style_class_name?.('xde-osd-level');
+                    // macOS HUD entrance: short rise + fade, no bounce. The
+                    // shell animates the outer actor's opacity; we animate the
+                    // inner box so the two never fight over one property.
+                    if (hbox && animationsEnabled() && typeof hbox.ease === 'function') {
+                        try {
+                            hbox.remove_all_transitions?.();
+                            hbox.translation_y = 10;
+                            hbox.opacity = 0;
+                            hbox.ease({
+                                translation_y: 0,
+                                opacity: 255,
+                                duration: 220,
+                                mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+                            });
+                        } catch { /* ignore */ }
+                    } else if (hbox) {
+                        hbox.translation_y = 0;
+                        hbox.opacity = 255;
                     }
                     if (hasLevel) {
                         hbox?.add_style_class_name?.('macos-osd-slider-only');
@@ -289,12 +418,28 @@ export class SystemParity {
                             osd._vbox.y_align = Clutter.ActorAlign.CENTER;
                             osd._vbox.x_expand = true;
                         }
-                        if (osd._level) {
+                        // macOS 16-segment bar replaces the continuous
+                        // BarLevel; muted empties the cells (the slashed
+                        // speaker icon comes from GNOME) and dims the pill.
+                        // No percentage label, matching the macOS HUD.
+                        const muted = osdIconIsMuted(icon);
+                        if (muted)
+                            hbox?.add_style_class_name?.('xde-osd-muted');
+                        else
+                            hbox?.remove_style_class_name?.('xde-osd-muted');
+                        if (parity._updateOsdSegments(osd, level, maxLevel, muted)) {
+                            if (osd._level) osd._level.visible = false;
+                        } else if (osd._level) {
+                            // Unexpected actor tree: keep the styled
+                            // BarLevel as the fallback readout.
+                            osd._level.visible = true;
                             osd._level.y_align = Clutter.ActorAlign.CENTER;
                             osd._level.x_expand = true;
                         }
                     } else {
                         hbox?.remove_style_class_name?.('macos-osd-slider-only');
+                        hbox?.remove_style_class_name?.('xde-osd-muted');
+                        parity._hideOsdSegments(osd);
                         if (osd._icon) osd._icon.y_expand = true;
                     }
                 }
@@ -381,7 +526,8 @@ export class SystemParity {
             bin.set_scale(startScale, startScale);
             bin.opacity = startOp;
 
-            const baseDur = springDurationMs(SpringPreset.NotificationSlide);
+            const baseDur = springSettleMs(
+                springParamsFor('NotificationSlide', getAnimationSoftness()));
             const frac = wasHidden ? 1.0 : Math.max(0.32, startX / Math.max(1, fullSlideX));
             const dur = Math.max(110, Math.round(baseDur * Math.pow(frac, 0.72)));
 
@@ -396,7 +542,9 @@ export class SystemParity {
                         bin.visible = false;
                         return;
                     }
-                    const s = springEval(SpringPreset.NotificationSlide, progress * baseDur, 0);
+                    const s = springValue(
+                        springParamsFor('NotificationSlide', getAnimationSoftness()),
+                        progress * baseDur);
                     bin.translation_x = startX * (1 - s);
                     bin.translation_y = startY * (1 - s);
                     const sc = startScale + (1.0 - startScale) * s;
@@ -526,47 +674,359 @@ export class SystemParity {
     }
 
     /**
-     * Lockscreen Atmospheric Blur (`blur-my-shell` `lockscreen` parity):
-     * Applies smooth GPU Gaussian blur to the GNOME Lock Screen (`UnlockDialog`) background group.
+     * macOS lock-screen morph on GNOME's UnlockDialog.
+     *
+     * Lifecycle: shell/metadata.json declares session-modes ["xde",
+     * "unlock-dialog"], so the extension stays enabled across lock/unlock
+     * (no disable/enable cycle) and this code runs while locked. The shield
+     * dialog lives in the screen-shield group above the panel/Dock, so the
+     * desktop actors staying alive underneath are never visible or clickable.
+     * Do NOT branch extension bootstrap on the session mode: if the shell
+     * ever started in unlock-dialog and we skipped building the desktop,
+     * nothing would re-run enable() on unlock and the desktop would be gone.
+     *
+     * Morph = defensive actor discovery (style-class classification, see
+     * lockScreenLogic.ts) + XDE style classes + a bottom Sleep/Restart/
+     * Shut Down row + wallpaper blur that fades in. Every step is guarded:
+     * if GNOME renames an internal, that piece simply stays stock instead of
+     * breaking unlock. GDM is a separate shell process/session and is not
+     * touched here (the extension is not loaded there at all).
      */
     private _installLockscreenGlass(): void {
         const shield = Main.screenShield;
         if (!shield?.connect)
             return;
 
-        const applyLockBlur = () => {
-            try {
-                const dialog = shield._dialog;
-                const bgGroup = dialog?._backgroundGroup ?? dialog?._background;
-                if (!isActorAlive(bgGroup) || this._lockBlurActors.has(bgGroup))
-                    return;
-                trackActor(bgGroup);
-                if (!bgGroup.get_effect?.('xde-lock-blur')) {
-                    bgGroup.add_effect_with_name('xde-lock-blur', new Shell.BlurEffect({
-                        mode: Shell.BlurMode.ACTOR,
-                        radius: 42,
-                        brightness: 0.72,
-                    }));
+        try {
+            const id = shield.connect('notify::locked', () => {
+                if (shield.locked) {
+                    GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+                        this._applyLockMorph();
+                        return GLib.SOURCE_REMOVE;
+                    });
+                } else {
+                    this._teardownLockMorph();
                 }
+            });
+            this._lockSignals.push({ obj: shield, id });
+        } catch { /* ignore */ }
+
+        // Shell restarted / extension re-enabled while already locked.
+        if (shield.locked) {
+            GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+                this._applyLockMorph();
+                return GLib.SOURCE_REMOVE;
+            });
+        }
+    }
+
+    private _applyLockMorph(): void {
+        const shield = Main.screenShield;
+        const dialog = shield?._dialog;
+        if (!shield?.locked || !isActorAlive(dialog))
+            return;
+        this._lockDialog = dialog;
+        trackActor(dialog);
+        try { dialog.add_style_class_name?.('xde-lock'); } catch { /* ignore */ }
+
+        this._fadeInLockBlur(dialog);
+        this._restyleLockActors(dialog);
+        this._installLockPowerRow(dialog);
+    }
+
+    /** Wallpaper blur/dim eases in over LOCK_BLUR_FADE_MS instead of snapping. */
+    private _fadeInLockBlur(dialog: any): void {
+        try {
+            const bgGroup = dialog?._backgroundGroup ?? dialog?._background;
+            if (!isActorAlive(bgGroup))
+                return;
+            trackActor(bgGroup);
+            let effect = bgGroup.get_effect?.('xde-lock-blur');
+            if (!effect) {
+                effect = new Shell.BlurEffect({
+                    mode: Shell.BlurMode.ACTOR,
+                    radius: 0,
+                    brightness: 1,
+                });
+                bgGroup.add_effect_with_name('xde-lock-blur', effect);
+            }
+            if (!this._lockBlurActors.has(bgGroup)) {
                 this._lockBlurActors.add(bgGroup);
                 const did = bgGroup.connect('destroy', () => {
                     this._lockBlurActors.delete(bgGroup);
                 });
                 this._lockSignals.push({ obj: bgGroup, id: did });
-            } catch { /* ignore */ }
+            }
+
+            if (this._lockFadeId) {
+                GLib.source_remove(this._lockFadeId);
+                this._lockFadeId = 0;
+            }
+            const settled = lockBlurAt(1);
+            if (!animationsEnabled()) {
+                effect.radius = settled.radius;
+                effect.brightness = settled.brightness;
+                return;
+            }
+            const startUs = GLib.get_monotonic_time();
+            effect.radius = 0;
+            effect.brightness = 1;
+            this._lockFadeId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 16, () => {
+                if (!isActorAlive(bgGroup)) {
+                    this._lockFadeId = 0;
+                    return GLib.SOURCE_REMOVE;
+                }
+                const elapsedMs = (GLib.get_monotonic_time() - startUs) / 1000;
+                const state = lockBlurAt(elapsedMs / LOCK_BLUR_FADE_MS);
+                try {
+                    effect.radius = state.radius;
+                    effect.brightness = state.brightness;
+                } catch { /* effect gone */ }
+                if (elapsedMs >= LOCK_BLUR_FADE_MS) {
+                    this._lockFadeId = 0;
+                    return GLib.SOURCE_REMOVE;
+                }
+                return GLib.SOURCE_CONTINUE;
+            });
+        } catch { /* ignore */ }
+    }
+
+    /**
+     * Tags UnlockDialog/AuthPrompt actors with xde-lock-* classes for CSS,
+     * sizes the big clock to the monitor, and puts the date above the clock
+     * (macOS order; GNOME stacks clock over date).
+     */
+    private _restyleLockActors(dialog: any): void {
+        const monH = Main.layoutManager?.primaryMonitor?.height ?? 1080;
+        const clockPx = lockClockFontSize(monH);
+        let clock: any = null;
+        let date: any = null;
+
+        const walk = (actor: any, depth: number): void => {
+            if (!isActorAlive(actor) || depth > 7 || actor instanceof Clutter.Text)
+                return;
+            try {
+                const classes: string[] = actor.get_style_class_name?.()?.split(/\s+/).filter(Boolean) ?? [];
+                const role = classifyLockActor(classes);
+                if (role) {
+                    actor.add_style_class_name?.(LOCK_ROLE_CLASS[role]);
+                    if (role === 'clock') {
+                        clock = actor;
+                        actor.set_style?.(`font-size: ${clockPx}px;`);
+                        if (actor.clutter_text)
+                            actor.clutter_text.x_align = Clutter.ActorAlign.CENTER;
+                    } else if (role === 'date') {
+                        date = actor;
+                        if (actor.clutter_text)
+                            actor.clutter_text.x_align = Clutter.ActorAlign.CENTER;
+                    } else if (role === 'avatar') {
+                        // Circular 72px avatar (CSS also enforces the shape).
+                        if (typeof actor.set_size === 'function')
+                            actor.set_size(72, 72);
+                    } else if (role === 'passwordEntry') {
+                        actor.x_align = Clutter.ActorAlign.CENTER;
+                    }
+                }
+            } catch { /* keep walking */ }
+            for (const child of (actor.get_children?.() ?? []))
+                walk(child, depth + 1);
         };
+        walk(dialog, 0);
 
         try {
-            const id = shield.connect('notify::locked', () => {
-                if (shield.locked) {
-                    GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
-                        applyLockBlur();
+            const parent = clock?.get_parent?.();
+            if (parent && date && date.get_parent?.() === parent) {
+                const children = parent.get_children();
+                if (children.indexOf(date) > children.indexOf(clock))
+                    parent.set_child_at_index(date, children.indexOf(clock));
+            }
+        } catch { /* order stays GNOME's */ }
+    }
+
+    /**
+     * Bottom-centre Sleep / Restart / Shut Down row (macOS lock screen).
+     * Restart/Shut Down are two-step ("Click again…") because the stock
+     * end-session confirmation dialog would open under the shield and be
+     * unreachable while locked; the second click goes through SystemActions,
+     * falling back to logind if that is unavailable in unlock-dialog mode.
+     */
+    private _installLockPowerRow(dialog: any): void {
+        if (isActorAlive(this._lockPowerRow) && this._lockPowerRow.get_parent?.() === dialog)
+            return;
+        this._removeLockPowerRow();
+
+        const row = new St.BoxLayout({
+            style_class: 'xde-lock-power-row',
+            reactive: true,
+            // If the dialog uses a BinLayout these place the row bottom-centre
+            // (with the CSS margin-bottom); _installLockPowerRow also sets an
+            // explicit position for fixed-layout dialogs.
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.END,
+        });
+        trackActor(row);
+
+        let armedId: string | null = null;
+        const disarm = () => {
+            armedId = null;
+            if (this._lockArmId) {
+                GLib.source_remove(this._lockArmId);
+                this._lockArmId = 0;
+            }
+            for (const btn of row.get_children?.() ?? []) {
+                btn.remove_style_class_name?.('armed');
+                const lbl = btn._xdeLockLabel;
+                if (lbl && btn._xdeLockAction)
+                    lbl.text = btn._xdeLockAction.label;
+            }
+        };
+
+        for (const action of LOCK_POWER_ACTIONS) {
+            const btn = new St.Button({
+                style_class: 'xde-lock-power-btn',
+                reactive: true,
+                can_focus: false, // never steal focus from the password entry
+                accessible_name: action.label,
+            });
+            const col = new St.BoxLayout({ vertical: true, style_class: 'xde-lock-power-col' });
+            col.add_child(new St.Bin({
+                style_class: 'xde-lock-power-icon-bin',
+                x_align: Clutter.ActorAlign.CENTER,
+                child: new St.Icon({
+                    icon_name: action.iconName,
+                    icon_size: 20,
+                    style_class: 'xde-lock-power-icon',
+                    x_align: Clutter.ActorAlign.CENTER,
+                    y_align: Clutter.ActorAlign.CENTER,
+                }),
+            }));
+            const label = new St.Label({
+                text: action.label,
+                style_class: 'xde-lock-power-label',
+                x_align: Clutter.ActorAlign.CENTER,
+            });
+            col.add_child(label);
+            btn.set_child(col);
+            btn._xdeLockLabel = label;
+            btn._xdeLockAction = action;
+            btn.connect('clicked', () => {
+                if (action.needsConfirm && armedId !== action.id) {
+                    disarm();
+                    armedId = action.id;
+                    btn.add_style_class_name('armed');
+                    label.text = `Click again to ${action.label.toLowerCase()}`;
+                    this._lockArmId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, LOCK_POWER_ARM_MS, () => {
+                        this._lockArmId = 0;
+                        disarm();
                         return GLib.SOURCE_REMOVE;
                     });
+                    return;
                 }
+                disarm();
+                this._runLockPowerAction(action.id);
             });
-            this._lockSignals.push({ obj: shield, id });
+            row.add_child(btn);
+        }
+
+        dialog.add_child(row);
+        this._lockPowerRow = row;
+
+        const place = () => {
+            if (!isActorAlive(row) || !isActorAlive(dialog))
+                return;
+            const [, natW] = row.get_preferred_width?.(-1) ?? [0, 300];
+            const [, natH] = row.get_preferred_height?.(-1) ?? [0, 76];
+            const w = row.width > 0 ? row.width : natW;
+            const h = row.height > 0 ? row.height : natH;
+            const pos = lockPowerRowPosition(dialog.width, dialog.height, w, h);
+            row.set_position(pos.x, pos.y);
+        };
+        try {
+            const id = dialog.connect('notify::allocation', place);
+            this._lockMorphSignals.push({ obj: dialog, id });
         } catch { /* ignore */ }
+        GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+            place();
+            if (isActorAlive(row) && animationsEnabled() && typeof row.ease === 'function') {
+                row.opacity = 0;
+                row.ease({
+                    opacity: 255,
+                    duration: 400,
+                    mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+                });
+            }
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    private _runLockPowerAction(id: 'sleep' | 'restart' | 'shutdown'): void {
+        try {
+            const actions = SystemActions.getDefault();
+            if (id === 'sleep' && actions?.activateSuspend) {
+                actions.activateSuspend();
+                return;
+            }
+            if (id === 'restart' && actions?.activateRestart) {
+                actions.activateRestart();
+                return;
+            }
+            if (id === 'shutdown' && actions?.activatePowerOff) {
+                actions.activatePowerOff();
+                return;
+            }
+            throw new Error('SystemActions unavailable');
+        } catch {
+            // logind fallback: non-interactive (false), polkit decides for
+            // the active local session. Async so a denial never blocks unlock.
+            const method = id === 'sleep' ? 'Suspend' : id === 'restart' ? 'Reboot' : 'PowerOff';
+            Gio.DBus.system.call(
+                'org.freedesktop.login1',
+                '/org/freedesktop/login1',
+                'org.freedesktop.login1.Manager',
+                method,
+                new GLib.Variant('(b)', [false]),
+                null,
+                Gio.DBusCallFlags.NONE,
+                -1,
+                null,
+                (_conn: any, res: any) => {
+                    try {
+                        Gio.DBus.system.call_finish(res);
+                    } catch (e) {
+                        console.warn(`[XDE] lock power action ${id} denied: ${e}`);
+                    }
+                },
+            );
+        }
+    }
+
+    private _removeLockPowerRow(): void {
+        if (this._lockArmId) {
+            GLib.source_remove(this._lockArmId);
+            this._lockArmId = 0;
+        }
+        if (isActorAlive(this._lockPowerRow)) {
+            try { this._lockPowerRow.destroy(); } catch { /* ignore */ }
+        }
+        this._lockPowerRow = null;
+    }
+
+    private _teardownLockMorph(): void {
+        if (this._lockFadeId) {
+            GLib.source_remove(this._lockFadeId);
+            this._lockFadeId = 0;
+        }
+        this._removeLockPowerRow();
+        for (const { obj, id } of this._lockMorphSignals) {
+            if (isActorAlive(obj)) {
+                try { obj.disconnect(id); } catch { /* ignore */ }
+            }
+        }
+        this._lockMorphSignals = [];
+        if (isActorAlive(this._lockDialog)) {
+            try { this._lockDialog.remove_style_class_name?.('xde-lock'); } catch { /* ignore */ }
+        }
+        this._lockDialog = null;
     }
 
     /**
@@ -701,7 +1161,8 @@ export class SystemParity {
         this._undoFastSearch?.();
         this._undoFastSearch = null;
 
-        // Restore Lockscreen blur
+        // Restore lock screen (power row, fade timer, morph classes)
+        this._teardownLockMorph();
         for (const { obj, id } of this._lockSignals) {
             if (isActorAlive(obj)) {
                 try { obj.disconnect(id); } catch { /* ignore */ }
@@ -757,9 +1218,31 @@ export class SystemParity {
             this._origOsdShowWindow = null;
         }
         for (const hbox of this._glassOsdBoxes) {
+            if (isActorAlive(hbox)) {
+                try {
+                    hbox.remove_all_transitions?.();
+                    hbox.translation_y = 0;
+                    hbox.opacity = 255;
+                    hbox.remove_style_class_name?.('xde-osd');
+                    hbox.remove_style_class_name?.('macos-osd-slider-only');
+                    hbox.remove_style_class_name?.('xde-osd-muted');
+                } catch { /* ignore */ }
+            }
             this._glass.detach(hbox);
         }
         this._glassOsdBoxes.clear();
+        // Remove segment bars and hand the readout back to the BarLevel.
+        for (const [osd, state] of this._osdSegments) {
+            try {
+                if (isActorAlive(state.box)) {
+                    state.box.get_parent?.()?.remove_child?.(state.box);
+                    state.box.destroy?.();
+                }
+                if (isActorAlive(osd?._level))
+                    osd._level.visible = true;
+            } catch { /* ignore */ }
+        }
+        this._osdSegments.clear();
 
         // Restore MessageTray
         const tray = Main.messageTray;

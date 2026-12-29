@@ -17,7 +17,12 @@ import { MaterialTier, spawnManagedGtkApp } from '../core/config.js';
 import { EventHub } from '../core/eventHub.js';
 import { PowerProfilesClient, PowerProfileId } from '../core/powerProfiles.js';
 import { GlassManager } from '../compositor/glassManager.js';
-import { animatePopoverClose, animatePopoverOpen, cancelActorMotion } from '../compositor/motion.js';
+import { attachGel } from '../compositor/gel.js';
+import {
+    animateMenuPopClose, animateMenuPopOpen, animatePopoverClose, animatePopoverOpen,
+    cancelActorMotion,
+} from '../compositor/motion.js';
+import { panelRoleRank } from './panelOrder.js';
 
 export interface ScrubTarget {
     id: string;
@@ -36,11 +41,15 @@ export interface TopBarCallbacks {
     onMenuOpened?: (immediate?: boolean) => void;
     isAnyCustomOverlayOpen?: () => boolean;
     onThemeRefresh?: () => void;
+    /** macOS window operations (full screen/Fill/tile/…) on a window. */
+    windowAction?: (win: any, action: string) => void;
+    windowMode?: (win: any) => string;
 }
 
 /**
- * Unified 28px Borderless macOS Tahoe Top Bar:
- * - Left: XDE Menu + Active App + Window + Tools with active frosted capsule highlights.
+ * Unified 28px Borderless macOS 27 Top Bar:
+ * - Left: XDE Menu + <App> / File / Edit / View / Window / Help (text-only menus,
+ *   no per-item icons) with active frosted capsule highlights.
  * - Right: Standalone Wi-Fi / Battery / IME (`拼`/`A`) / Spotlight / macOS Control Center
  *   trigger / Clock (Notification Center), completely suppressing stock Activities & boxed QuickSettings.
  * - Pure macOS Menu & Submenu Motion:
@@ -63,6 +72,7 @@ export class TopBarManager {
     private _movedDateMenu = false;
     private _activitiesPrevVisible = true;
     private _qsPrevVisible = true;
+    private _panelOrderIdleId = 0;
 
     // Patched GNOME Shell prototypes (restored cleanly on destroy)
     private _origBoxOpen: any = null;
@@ -104,7 +114,7 @@ export class TopBarManager {
     public registerScrubTarget(target: ScrubTarget): void {
         if (!target?.actor) return;
         this._scrubTargets.push(target);
-        // If a native GNOME PopupMenu (e.g. XDE/ActiveApp/Window/Tools/IME) is currently open
+        // If a native GNOME PopupMenu (e.g. XDE/App/File/Edit/View/Window/Help/IME) is currently open
         // and the pointer enters this custom top-bar button (Wi-Fi/Battery/CC/NC), switch at 0ms!
         this._bind(target.actor, 'enter-event', () => {
             if (target.isOpen()) return Clutter.EVENT_PROPAGATE;
@@ -213,9 +223,33 @@ export class TopBarManager {
         }));
 
         const actions = SystemActions.getDefault();
-        const addItem = (menu: any, label: string, cb: () => void) => {
+        // macOS 27 menus are text-only (no per-item icons); the shortcut glyph
+        // column (⌘⇧⌥⌃) is right-aligned plain text, dimmed like macOS.
+        const addItem = (
+            menu: any,
+            label: string,
+            cb: () => void,
+            opts: { shortcut?: string; disabled?: boolean; checked?: boolean } = {},
+        ) => {
             const item = new PopupMenu.PopupMenuItem(label);
+            if (opts.shortcut) {
+                const sc = new St.Label({
+                    text: opts.shortcut,
+                    style_class: 'macos-menu-shortcut',
+                    x_expand: true,
+                    x_align: Clutter.ActorAlign.END,
+                    y_align: Clutter.ActorAlign.CENTER,
+                });
+                sc.set_style('padding-left: 28px;');
+                sc.opacity = 150;
+                try { item.add_child(sc); } catch { /* label-only fallback */ }
+            }
+            if (opts.checked !== undefined)
+                item.setOrnament(opts.checked ? PopupMenu.Ornament.CHECK : PopupMenu.Ornament.NONE);
+            if (opts.disabled)
+                item.setSensitive?.(false);
             item.connect('activate', () => {
+                if (opts.disabled) return;
                 // Close menu instantly (0ms) upon item activation — matches macOS!
                 try { menu.close?.(BoxPointer.PopupAnimation.NONE); } catch { /* ignore */ }
                 try { cb(); } catch { /* ignore */ }
@@ -265,7 +299,13 @@ export class TopBarManager {
         this._createdButtons.push(rogBtn);
         this._registerPopupMenuButton('rog', rogBtn);
 
-        // 3. Active App + Window + Tools menu bar items
+        // 3. macOS menu bar: <App> / File / Edit / View / Window / Help.
+        // Wayland has no global-menu protocol, so these are the closest honest
+        // equivalent: window operations act on the focus window directly, Edit /
+        // zoom / save-style commands forward the app's own Linux shortcut to the
+        // focus window via a virtual keyboard, .desktop actions are surfaced in
+        // File, and anything that cannot be done for the current app is greyed
+        // out instead of pretending (no desktop-shortcut filler in File).
         const addMenuBtn = (roleId: string, scrubId: string, text: string, styleClass: string, index: number) => {
             const btn = new PanelMenu.Button(0.0, text, false);
             btn.add_style_class_name(styleClass);
@@ -295,138 +335,383 @@ export class TopBarManager {
         this._activeAppLabel = appLabel;
 
         let currentApp: any = null;
-        // Desktop actions are exported by the focused application's .desktop file.
-        // Bind each activation to its owner, even if menu focus subsequently changes.
-        const { btn: fileBtn } = addMenuBtn('xde-menu-file', 'file', 'File', 'macos-global-menu-btn', 2);
-        addItem(fileBtn.menu, "Open Files", () => spawnManagedGtkApp("nautilus --new-window"));
-        this._bind(fileBtn.menu, 'open-state-changed', (_menu: any, open: boolean) => {
-            if (!open) return;
-            const app = currentApp;
-            const info = app?.get_app_info?.();
-            fileBtn.menu.removeAll();
-            const canOpen = app?.can_open_new_window?.();
-            if (!app || canOpen)
-                addItem(fileBtn.menu, 'New Window', () => app
-                    ? app.open_new_window(-1) : spawnManagedGtkApp('nautilus --new-window'));
+        const appName = () => (currentApp ? currentApp.get_name() : 'Desktop');
+        const appIdLower = () => String(currentApp?.get_id?.() ?? '').toLowerCase();
+        const wmClassLower = () => String(getFocusWin()?.get_wm_class?.() ?? '').toLowerCase();
+
+        type AppKind = 'files' | 'editor' | 'browser' | 'generic';
+        const appKind = (): AppKind => {
+            const id = `${wmClassLower()} ${appIdLower()}`;
+            if (/(nautilus|dolphin|thunar|nemo|caja|pcmanfm|org\.gnome\.files)/.test(id))
+                return 'files';
+            if (/(texteditor|text-editor|gedit|kate|mousepad|sublime|zed|notepad|vscodium|(^|[^a-z])code([^a-z]|$))/.test(id))
+                return 'editor';
+            if (/(firefox|chrome|chromium|brave|epiphany|vivaldi|opera|microsoft-edge|zen-browser|librewolf|waterfox|webkit)/.test(id))
+                return 'browser';
+            return 'generic';
+        };
+        const isTerminal = () =>
+            /(ptyxis|gnome-terminal|kitty|alacritty|wezterm|foot|konsole|xterm|tilix|terminator)/.test(
+                `${wmClassLower()} ${appIdLower()}`);
+
+        /**
+         * Forwards a shortcut to the focus window through a Clutter virtual
+         * keyboard (the same mechanism on-screen keyboards use), so Edit/View
+         * commands run the app's own implementation. Delayed briefly so the
+         * menu grab has released and keyboard focus is back on the window.
+         * Modifiers are the Linux ones the app actually listens for (Ctrl…);
+         * only the menu label shows the macOS ⌘ glyph.
+         */
+        const sendShortcut = (keysym: number, mods: { ctrl?: boolean; shift?: boolean; alt?: boolean } = {}) => {
+            GLib.timeout_add(GLib.PRIORITY_DEFAULT, 70, () => {
+                try {
+                    const seat = (Clutter as any).get_default_backend?.()?.get_default_seat?.();
+                    const dev = seat?.create_virtual_device?.(Clutter.InputDeviceType.KEYBOARD_DEVICE);
+                    if (!dev)
+                        return GLib.SOURCE_REMOVE;
+                    const now = GLib.get_monotonic_time();
+                    const modKeys: number[] = [];
+                    if (mods.ctrl) modKeys.push(Clutter.KEY_Control_L);
+                    if (mods.alt) modKeys.push(Clutter.KEY_Alt_L);
+                    if (mods.shift) modKeys.push(Clutter.KEY_Shift_L);
+                    for (const k of modKeys)
+                        dev.notify_key(now, k, Clutter.KeyState.PRESSED);
+                    dev.notify_key(now, keysym, Clutter.KeyState.PRESSED);
+                    dev.notify_key(now, keysym, Clutter.KeyState.RELEASED);
+                    for (const k of [...modKeys].reverse())
+                        dev.notify_key(now, k, Clutter.KeyState.RELEASED);
+                } catch (e) {
+                    console.warn(`[XDE] menu shortcut forward failed: ${e}`);
+                }
+                return GLib.SOURCE_REMOVE;
+            });
+        };
+
+        const desktopActions = (): Array<{ id: string; title: string; launch: () => void }> => {
+            const info = currentApp?.get_app_info?.();
+            const out: Array<{ id: string; title: string; launch: () => void }> = [];
             for (const id of info?.list_actions?.() ?? []) {
-                if (canOpen && id.toLowerCase() === 'new-window') continue;
                 const title = info.get_action_name(id);
-                if (title) addItem(fileBtn.menu, title, () =>
-                    info.launch_action(id, (global as any).create_app_launch_context(0, -1)));
+                if (title) {
+                    out.push({
+                        id: String(id),
+                        title,
+                        launch: () => info.launch_action(id, (global as any).create_app_launch_context(0, -1)),
+                    });
+                }
             }
-            if (app) {
-                const win = getFocusWin();
-                if (win?.can_close?.())
-                    addItem(fileBtn.menu, 'Close Window', () => win.delete(global.get_current_time()));
-            }
-            if (!fileBtn.menu.numMenuItems)
-                addItem(fileBtn.menu, 'Open Files', () => spawnManagedGtkApp('nautilus --new-window'));
-        });
-        appBtn.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-        const hideItem = addItem(appBtn.menu, 'Hide Application', () => {
-            if (currentApp) {
-                for (const w of currentApp.get_windows()) w.minimize();
+            return out;
+        };
+        const findDesktopAction = (re: RegExp) => desktopActions().find(a => re.test(a.id) || re.test(a.title));
+
+        const openAbout = () => {
+            const about = findDesktopAction(/^about$/i);
+            if (about) {
+                about.launch();
+            } else if (currentApp) {
+                // No About action exported: the app's page in GNOME Settings is
+                // the closest system-level equivalent.
+                spawnManagedGtkApp(`gnome-control-center applications ${currentApp.get_id()}`);
             } else {
-                getFocusWin()?.minimize();
+                spawnManagedGtkApp('gnome-control-center system about');
             }
-        });
-        addItem(appBtn.menu, 'Hide Others', () => {
-            const fw = getFocusWin();
-            const ws = global.workspace_manager?.get_active_workspace();
-            for (const w of (ws?.list_windows() ?? [])) {
-                if (w !== fw && !w.is_skip_taskbar() && w.can_minimize()) w.minimize();
+        };
+
+        const openAppHelp = (): boolean => {
+            const helpAction = findDesktopAction(/help/i);
+            if (helpAction) {
+                helpAction.launch();
+                return true;
             }
-        });
-        appBtn.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-        const quitItem = addItem(appBtn.menu, 'Quit Application', () => {
-            if (currentApp) currentApp.request_quit();
-            else getFocusWin()?.delete(global.get_current_time());
+            const info = currentApp?.get_app_info?.();
+            for (const key of ['X-GNOME-HelpURI', 'X-Help-URI', 'HelpURI']) {
+                try {
+                    const uri = info?.get_string?.(key);
+                    if (uri) {
+                        Gio.AppInfo.launch_default_for_uri(uri, null);
+                        return true;
+                    }
+                } catch { /* try the next source */ }
+            }
+            // GNOME apps ship Yelp help addressable as help:<app-name>.
+            const id = appIdLower();
+            if (id.startsWith('org.gnome.')) {
+                const name = id.replace(/^org\.gnome\./, '').replace(/\.desktop$/, '');
+                try {
+                    Gio.AppInfo.launch_default_for_uri(`help:${name}`, null);
+                    return true;
+                } catch { /* fall through to disabled */ }
+            }
+            return false;
+        };
+        const hasAppHelp = () =>
+            Boolean(findDesktopAction(/help/i)) ||
+            appIdLower().startsWith('org.gnome.') ||
+            ['X-GNOME-HelpURI', 'X-Help-URI', 'HelpURI'].some(k => {
+                try { return Boolean(currentApp?.get_app_info?.()?.get_string?.(k)); }
+                catch { return false; }
+            });
+
+        const sep = (menu: any) => menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        const rebuildOnOpen = (btn: any, build: (menu: any) => void) => {
+            this._bind(btn.menu, 'open-state-changed', (_m: any, open: boolean) => {
+                if (!open) return;
+                btn.menu.removeAll();
+                build(btn.menu);
+            });
+        };
+
+        // --- App menu ---
+        rebuildOnOpen(appBtn, (menu) => {
+            const name = appName();
+            addItem(menu, `About ${name}`, openAbout);
+            sep(menu);
+            const prefs = findDesktopAction(/^(preferences|settings)$/i);
+            addItem(menu, 'Settings…', () => {
+                if (prefs) prefs.launch();
+                else sendShortcut(Clutter.KEY_comma, { ctrl: true });
+            }, { shortcut: '⌘,', disabled: !currentApp });
+            sep(menu);
+            // Former Tools entries that are system utilities live here, in the
+            // spot macOS reserves for app/system services.
+            addItem(menu, 'Terminal', () => spawnManagedGtkApp('ptyxis --new-window'));
+            addItem(menu, 'Files', () => spawnManagedGtkApp('nautilus --new-window'));
+            addItem(menu, 'Screenshot', () => Main.screenshotUI?.open?.());
+            sep(menu);
+            addItem(menu, `Hide ${name}`, () => {
+                if (currentApp) {
+                    for (const w of currentApp.get_windows()) w.minimize();
+                } else {
+                    getFocusWin()?.minimize();
+                }
+            }, { shortcut: '⌘H', disabled: !currentApp && !getFocusWin() });
+            addItem(menu, 'Hide Others', () => {
+                const fw = getFocusWin();
+                const ws = global.workspace_manager?.get_active_workspace();
+                for (const w of (ws?.list_windows() ?? [])) {
+                    if (w !== fw && !w.is_skip_taskbar() && w.can_minimize()) w.minimize();
+                }
+            }, { shortcut: '⌥⌘H', disabled: !getFocusWin() });
+            addItem(menu, 'Show All', () => {
+                const ws = global.workspace_manager?.get_active_workspace();
+                for (const w of (ws?.list_windows() ?? [])) {
+                    if (w.minimized && !w.is_skip_taskbar()) w.unminimize();
+                }
+            });
+            sep(menu);
+            addItem(menu, currentApp ? `Quit ${name}` : 'Close Window', () => {
+                if (currentApp) currentApp.request_quit();
+                else getFocusWin()?.delete(global.get_current_time());
+            }, { shortcut: '⌘Q', disabled: !currentApp && !getFocusWin()?.can_close?.() });
         });
 
         this._unsubs.push(hub.on('focus-app', (app: any | null) => {
             currentApp = app;
-            if (!this._activeAppLabel) return;
-            const name = app ? app.get_name() : 'Desktop';
-            this._activeAppLabel.text = name;
-            hideItem.label.text = app ? `Hide ${name}` : 'Hide Window';
-            quitItem.label.text = app ? `Quit ${name}` : 'Close Window';
+            if (this._activeAppLabel)
+                this._activeAppLabel.text = app ? app.get_name() : 'Desktop';
         }));
 
-        const { btn: winBtn } = addMenuBtn('xde-menu-window', 'window', 'Window', 'macos-global-menu-btn', 3);
-        addItem(winBtn.menu, 'Minimize', () => getFocusWin()?.minimize());
-        addItem(winBtn.menu, 'Zoom / Maximize', () => {
-            const w = getFocusWin();
-            if (!w) return;
-            if (w.is_maximized()) w.unmaximize();
-            else w.maximize();
-        });
-        winBtn.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-        addItem(winBtn.menu, 'Tile Left', () => {
-            const w = getFocusWin();
-            if (!w) return;
-            const a = w.get_work_area_current_monitor();
-            if (w.is_maximized()) w.unmaximize();
-            w.move_resize_frame(true, a.x, a.y, Math.floor(a.width / 2), a.height);
-        });
-        addItem(winBtn.menu, 'Tile Right', () => {
-            const w = getFocusWin();
-            if (!w) return;
-            const a = w.get_work_area_current_monitor();
-            if (w.is_maximized()) w.unmaximize();
-            const half = Math.floor(a.width / 2);
-            w.move_resize_frame(true, a.x + half, a.y, a.width - half, a.height);
-        });
-        addItem(winBtn.menu, 'Center Window', () => {
-            const w = getFocusWin();
-            if (!w) return;
-            const a = w.get_work_area_current_monitor();
-            const r = w.get_frame_rect();
-            if (w.is_maximized()) w.unmaximize();
-            w.move_frame(true, a.x + Math.round((a.width - r.width) / 2), a.y + Math.round((a.height - r.height) / 2));
-        });
-        const aboveItem = addItem(winBtn.menu, 'Keep Always on Top', () => {
-            const w = getFocusWin();
-            if (!w) return;
-            if (w.is_above?.()) w.unmake_above?.();
-            else w.make_above?.();
-        });
-        this._bind(winBtn.menu, 'open-state-changed', (_m: any, open: boolean) => {
-            if (open) {
-                const w = getFocusWin();
-                aboveItem.setOrnament(w?.is_above?.() ? PopupMenu.Ornament.CHECK : PopupMenu.Ornament.NONE);
-            }
-        });
-        addItem(winBtn.menu, 'Move to Next Workspace', () => {
-            const w = getFocusWin();
-            const mgr = global.workspace_manager;
-            if (!w || !mgr) return;
-            const idx = mgr.get_active_workspace_index();
-            const target = mgr.get_workspace_by_index(Math.min(mgr.n_workspaces - 1, idx + 1));
-            if (target) {
-                w.change_workspace(target);
-                target.activate_with_focus(w, global.get_current_time());
-            }
-        });
-        addItem(winBtn.menu, 'Toggle Fullscreen', () => {
-            const w = getFocusWin();
-            if (!w) return;
-            if (w.is_fullscreen()) w.unmake_fullscreen();
-            else w.make_fullscreen();
-        });
-        winBtn.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-        addItem(winBtn.menu, 'Mission Control', () => Main.overview.toggle());
+        // --- File menu: file semantics per app kind, greyed where unknowable ---
+        const { btn: fileBtn } = addMenuBtn('xde-menu-file', 'file', 'File', 'macos-global-menu-btn', 2);
+        rebuildOnOpen(fileBtn, (menu) => {
+            const win = getFocusWin();
+            const kind = appKind();
+            const canNewWindow = !currentApp || Boolean(currentApp.can_open_new_window?.());
+            const newWindow = () => {
+                if (currentApp) currentApp.open_new_window(-1);
+                else spawnManagedGtkApp('nautilus --new-window');
+            };
+            const closeWindow = () => win?.delete(global.get_current_time());
+            const canClose = Boolean(win?.can_close?.());
 
-        const { btn: toolsBtn } = addMenuBtn('xde-menu-tools', 'tools', 'Tools', 'macos-global-menu-btn', 4);
-        addItem(toolsBtn.menu, 'Spotlight Search (Alt+Space)', () => this._cbs.openSpotlight());
-        addItem(toolsBtn.menu, 'Applications', () => this._cbs.openAppsGrid());
-        toolsBtn.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-        addItem(toolsBtn.menu, 'Terminal (Ptyxis)', () => spawnManagedGtkApp('ptyxis --new-window'));
-        addItem(toolsBtn.menu, 'Files', () => spawnManagedGtkApp('nautilus --new-window'));
-        addItem(toolsBtn.menu, 'Screenshot', () => Main.screenshotUI?.open?.());
-        toolsBtn.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-        addItem(toolsBtn.menu, 'Display Settings…', () => spawnManagedGtkApp('gnome-control-center display'));
-        addItem(toolsBtn.menu, 'Sound Settings…', () => spawnManagedGtkApp('gnome-control-center sound'));
-        addItem(toolsBtn.menu, 'Appearance Settings…', () => spawnManagedGtkApp('gnome-control-center appearance'));
+            if (!currentApp) {
+                // Desktop (Finder equivalent).
+                addItem(menu, 'New Window', newWindow, { shortcut: '⌘N' });
+                sep(menu);
+                addItem(menu, 'New Folder', () => {}, { shortcut: '⇧⌘N', disabled: true });
+                addItem(menu, 'Open…', () => {}, { shortcut: '⌘O', disabled: true });
+                sep(menu);
+                addItem(menu, 'Close Window', () => {}, { shortcut: '⌘W', disabled: true });
+                return;
+            }
+
+            if (kind === 'browser') {
+                addItem(menu, 'New Tab', () => sendShortcut(Clutter.KEY_t, { ctrl: true }), { shortcut: '⌘T' });
+                addItem(menu, 'New Window', () => sendShortcut(Clutter.KEY_n, { ctrl: true }), { shortcut: '⌘N' });
+                sep(menu);
+                addItem(menu, 'Open File…', () => sendShortcut(Clutter.KEY_o, { ctrl: true }), { shortcut: '⌘O' });
+            } else if (kind === 'editor') {
+                addItem(menu, 'New Window', newWindow, { shortcut: '⌘N', disabled: !canNewWindow });
+                sep(menu);
+                addItem(menu, 'Open…', () => sendShortcut(Clutter.KEY_o, { ctrl: true }), { shortcut: '⌘O' });
+                sep(menu);
+                addItem(menu, 'Save', () => sendShortcut(Clutter.KEY_s, { ctrl: true }), { shortcut: '⌘S' });
+                addItem(menu, 'Save As…', () => sendShortcut(Clutter.KEY_s, { ctrl: true, shift: true }), { shortcut: '⇧⌘S' });
+            } else if (kind === 'files') {
+                addItem(menu, 'New Window', newWindow, { shortcut: '⌘N', disabled: !canNewWindow });
+                addItem(menu, 'New Folder', () => sendShortcut(Clutter.KEY_n, { ctrl: true, shift: true }), { shortcut: '⇧⌘N' });
+                sep(menu);
+                // Finder ⌘O opens the selection; Enter is the file-manager equivalent.
+                addItem(menu, 'Open', () => sendShortcut(Clutter.KEY_Return), { shortcut: '⌘O' });
+            } else {
+                addItem(menu, 'New Window', newWindow, { shortcut: '⌘N', disabled: !canNewWindow });
+                sep(menu);
+                addItem(menu, 'Open…', () => {}, { shortcut: '⌘O', disabled: true });
+            }
+
+            // Real .desktop actions (e.g. New Private Window) after the standard
+            // items, minus the duplicate new-window entry.
+            const extra = desktopActions().filter(a => a.id.toLowerCase() !== 'new-window');
+            if (extra.length) {
+                sep(menu);
+                for (const a of extra)
+                    addItem(menu, a.title, a.launch);
+            }
+
+            sep(menu);
+            if (kind === 'browser') {
+                addItem(menu, 'Close Tab', () => sendShortcut(Clutter.KEY_w, { ctrl: true }), { shortcut: '⌘W' });
+                addItem(menu, 'Close Window', closeWindow, { shortcut: '⇧⌘W', disabled: !canClose });
+            } else {
+                addItem(menu, 'Close Window', closeWindow, { shortcut: '⌘W', disabled: !canClose });
+            }
+        });
+
+        // --- Edit menu: forwards the app's own editing shortcuts ---
+        const { btn: editBtn } = addMenuBtn('xde-menu-edit', 'edit', 'Edit', 'macos-global-menu-btn', 3);
+        rebuildOnOpen(editBtn, (menu) => {
+            const hasWin = Boolean(getFocusWin());
+            const term = isTerminal();
+            // Terminals reserve Ctrl+C/V/A for the shell; copy/paste/select-all
+            // live on Ctrl+Shift there, and undo/redo do not exist.
+            addItem(menu, 'Undo', () => sendShortcut(Clutter.KEY_z, { ctrl: true }),
+                { shortcut: '⌘Z', disabled: !hasWin || term });
+            addItem(menu, 'Redo', () => sendShortcut(Clutter.KEY_z, { ctrl: true, shift: true }),
+                { shortcut: '⇧⌘Z', disabled: !hasWin || term });
+            sep(menu);
+            addItem(menu, 'Cut', () => sendShortcut(Clutter.KEY_x, { ctrl: true, shift: term }),
+                { shortcut: '⌘X', disabled: !hasWin });
+            addItem(menu, 'Copy', () => sendShortcut(Clutter.KEY_c, { ctrl: true, shift: term }),
+                { shortcut: '⌘C', disabled: !hasWin });
+            addItem(menu, 'Paste', () => sendShortcut(Clutter.KEY_v, { ctrl: true, shift: term }),
+                { shortcut: '⌘V', disabled: !hasWin });
+            addItem(menu, 'Select All', () => sendShortcut(Clutter.KEY_a, { ctrl: true, shift: term }),
+                { shortcut: '⌘A', disabled: !hasWin });
+            sep(menu);
+            addItem(menu, 'Find…', () => sendShortcut(Clutter.KEY_f, { ctrl: true, shift: term }),
+                { shortcut: '⌘F', disabled: !hasWin });
+        });
+
+        // --- View menu ---
+        const { btn: viewBtn } = addMenuBtn('xde-menu-view', 'view', 'View', 'macos-global-menu-btn', 4);
+        rebuildOnOpen(viewBtn, (menu) => {
+            const win = getFocusWin();
+            const hasWin = Boolean(win);
+            addItem(menu, 'Zoom In', () => sendShortcut(Clutter.KEY_plus, { ctrl: true }),
+                { shortcut: '⌘+', disabled: !hasWin });
+            addItem(menu, 'Zoom Out', () => sendShortcut(Clutter.KEY_minus, { ctrl: true }),
+                { shortcut: '⌘-', disabled: !hasWin });
+            addItem(menu, 'Actual Size', () => sendShortcut(Clutter.KEY_0, { ctrl: true }),
+                { shortcut: '⌘0', disabled: !hasWin });
+            sep(menu);
+            const inFs = Boolean(win?.is_fullscreen?.()) ||
+                this._cbs.windowMode?.(win) === 'split';
+            addItem(menu, inFs ? 'Exit Full Screen' : 'Enter Full Screen', () => {
+                if (win) this._cbs.windowAction?.(win, 'fullscreen');
+            }, { shortcut: '⌃⌘F', disabled: !hasWin });
+        });
+
+        // --- Window menu: macOS structure (Zoom/Fill/Center/Move & Resize/
+        // Full Screen Tile), operations run through the window-behaviour
+        // manager so geometry restore and Spaces stay consistent. Shortcut
+        // labels show the macOS chords; Fn+Control is mapped to Ctrl+Alt.
+        const { btn: winBtn } = addMenuBtn('xde-menu-window', 'window', 'Window', 'macos-global-menu-btn', 5);
+        rebuildOnOpen(winBtn, (menu) => {
+            const win = getFocusWin();
+            const hasWin = Boolean(win);
+            const mode = hasWin ? (this._cbs.windowMode?.(win) ?? 'normal') : 'normal';
+            const inFs = Boolean(win?.is_fullscreen?.()) || mode === 'split';
+            const act = (action: string) => () => {
+                if (win) this._cbs.windowAction?.(win, action);
+            };
+            const subMenu = (label: string) => {
+                const sub = new PopupMenu.PopupSubMenuMenuItem(label);
+                if (!hasWin || inFs)
+                    sub.setSensitive?.(false);
+                menu.addMenuItem(sub);
+                return sub.menu;
+            };
+            addItem(menu, 'Minimize', () => win?.minimize(),
+                { shortcut: '⌘M', disabled: !win?.can_minimize?.() });
+            addItem(menu, 'Zoom', act('zoom'), { disabled: !hasWin || inFs });
+            addItem(menu, 'Fill', act('fill'),
+                { shortcut: '⌃⌥F', disabled: !hasWin || inFs, checked: mode === 'filled' });
+            addItem(menu, 'Center', act('center'),
+                { shortcut: '⌃⌥C', disabled: !hasWin || inFs });
+            sep(menu);
+            const moveResize = subMenu('Move & Resize');
+            addItem(moveResize, 'Left', act('tile-left'), { shortcut: '⌃⌥←' });
+            addItem(moveResize, 'Right', act('tile-right'), { shortcut: '⌃⌥→' });
+            addItem(moveResize, 'Top', act('tile-top'), { shortcut: '⌃⌥↑' });
+            addItem(moveResize, 'Bottom', act('tile-bottom'), { shortcut: '⌃⌥↓' });
+            sep(moveResize);
+            addItem(moveResize, 'Top Left', act('tile-top-left'));
+            addItem(moveResize, 'Top Right', act('tile-top-right'));
+            addItem(moveResize, 'Bottom Left', act('tile-bottom-left'));
+            addItem(moveResize, 'Bottom Right', act('tile-bottom-right'));
+            sep(moveResize);
+            addItem(moveResize, 'Left & Right', act('arrange-left-right'), { shortcut: '⌃⌥⇧←' });
+            addItem(moveResize, 'Right & Left', act('arrange-right-left'), { shortcut: '⌃⌥⇧→' });
+            addItem(moveResize, 'Top & Bottom', act('arrange-top-bottom'), { shortcut: '⌃⌥⇧↑' });
+            addItem(moveResize, 'Bottom & Top', act('arrange-bottom-top'), { shortcut: '⌃⌥⇧↓' });
+            addItem(moveResize, 'Quarters', act('arrange-quarters'));
+            sep(moveResize);
+            addItem(moveResize, 'Return to Previous Size', act('restore'),
+                { shortcut: '⌃⌥R', disabled: mode === 'normal' });
+            if (inFs) {
+                addItem(menu, 'Exit Full Screen', act('fullscreen'), { shortcut: '⌃⌘F' });
+            } else {
+                const fsTile = subMenu('Full Screen Tile');
+                addItem(fsTile, 'Entire Screen', act('fullscreen'), { shortcut: '⌃⌘F' });
+                addItem(fsTile, 'Left of Screen', act('split-left'));
+                addItem(fsTile, 'Right of Screen', act('split-right'));
+            }
+            sep(menu);
+            addItem(menu, 'Keep Always on Top', () => {
+                if (!win) return;
+                if (win.is_above?.()) win.unmake_above?.();
+                else win.make_above?.();
+            }, { disabled: !hasWin, checked: Boolean(win?.is_above?.()) });
+            addItem(menu, 'Move to Next Workspace', () => {
+                const mgr = global.workspace_manager;
+                if (!win || !mgr) return;
+                const idx = mgr.get_active_workspace_index();
+                const target = mgr.get_workspace_by_index(Math.min(mgr.n_workspaces - 1, idx + 1));
+                if (target) {
+                    win.change_workspace(target);
+                    target.activate_with_focus(win, global.get_current_time());
+                }
+            }, { disabled: !hasWin || inFs });
+            sep(menu);
+            addItem(menu, 'Mission Control', () => Main.overview.toggle());
+        });
+
+        // --- Help menu ---
+        const { btn: helpBtn } = addMenuBtn('xde-menu-help', 'help', 'Help', 'macos-global-menu-btn', 6);
+        rebuildOnOpen(helpBtn, (menu) => {
+            const name = appName();
+            addItem(menu, `${name} Help`, () => { openAppHelp(); },
+                { disabled: !currentApp || !hasAppHelp() });
+            addItem(menu, `About ${name}`, openAbout);
+            sep(menu);
+            // Remaining former Tools entries: system-level lookups/settings.
+            addItem(menu, 'Spotlight Search', () => this._cbs.openSpotlight());
+            addItem(menu, 'Applications', () => this._cbs.openAppsGrid());
+            sep(menu);
+            addItem(menu, 'Display Settings…', () => spawnManagedGtkApp('gnome-control-center display'));
+            addItem(menu, 'Sound Settings…', () => spawnManagedGtkApp('gnome-control-center sound'));
+            addItem(menu, 'Appearance Settings…', () => spawnManagedGtkApp('gnome-control-center appearance'));
+        });
 
         // 4. Move Date & Time to far right of rightBox
         const dateMenu = panel.statusArea.dateMenu;
@@ -441,13 +726,17 @@ export class TopBarManager {
         spotlightBtn.add_style_class_name('macos-spotlight-btn');
         spotlightBtn.add_style_class_name('xde-panel-icon-btn');
         spotlightBtn.set_style('-natural-hpadding: 9px; -minimum-hpadding: 9px;');
-        spotlightBtn.add_child(new St.Icon({
+        const spotlightIcon = new St.Icon({
             icon_name: 'edit-find-symbolic',
             style_class: 'system-status-icon',
             icon_size: 16,
             x_align: Clutter.ActorAlign.CENTER,
             y_align: Clutter.ActorAlign.CENTER,
-        }));
+        });
+        spotlightBtn.add_child(spotlightIcon);
+        // Gel on the glyph only (panel button geometry/highlight untouched);
+        // attach before the EVENT_STOP press handler below.
+        attachGel(spotlightBtn, { target: spotlightIcon });
         this._bind(spotlightBtn, 'button-press-event', () => {
             this._cbs.openSpotlight();
             return Clutter.EVENT_STOP;
@@ -455,7 +744,7 @@ export class TopBarManager {
         panel.addToStatusArea('xde-spotlight', spotlightBtn, 0, 'right');
         this._createdButtons.push(spotlightBtn);
 
-        // 6. macOS Tahoe Control Center crisp Cairo double-toggle icon (borderless, HiDPI-sharp, adaptive light/dark)
+        // 6. macOS 27 Control Center crisp Cairo double-toggle icon (borderless, HiDPI-sharp, adaptive light/dark)
         const ccBtn = new PanelMenu.Button(0.5, 'Control Center', true);
         ccBtn.add_style_class_name('xde-panel-icon-btn');
         ccBtn.add_style_class_name('xde-cc-trigger-btn');
@@ -519,6 +808,7 @@ export class TopBarManager {
         });
         this._ccCanvas = ccCanvas;
         ccBtn.add_child(ccCanvas);
+        attachGel(ccBtn, { target: ccCanvas });
         this._bind(ccBtn, 'button-press-event', () => {
             this._cbs.toggleControlCenter();
             return Clutter.EVENT_STOP;
@@ -537,6 +827,56 @@ export class TopBarManager {
             isOpen: () => this._cbs.isControlCenterOpen(),
             openImmediate: () => this._cbs.openControlCenterImmediate(),
         });
+
+        // 7. macOS right-side order (see panelOrder.ts). Wi-Fi/Battery/tray
+        // buttons are added after this constructor runs, so re-sort on every
+        // right-box child change (debounced to one idle) instead of relying
+        // on addToStatusArea indices at each call site.
+        this._installPanelOrder(panel);
+    }
+
+    private _installPanelOrder(panel: any): void {
+        const rightBox = panel?._rightBox;
+        if (!rightBox?.connect)
+            return;
+
+        const reorder = () => {
+            if (!isActorAlive(rightBox))
+                return;
+            const children: any[] = rightBox.get_children?.() ?? [];
+            if (children.length < 2)
+                return;
+            const roleOf = (child: any): string => {
+                const statusArea = panel.statusArea ?? {};
+                for (const role of Object.keys(statusArea)) {
+                    if (statusArea[role]?.container === child)
+                        return role;
+                }
+                return '';
+            };
+            const sorted = children
+                .map((child, index) => ({ child, index, rank: panelRoleRank(roleOf(child)) }))
+                .sort((a, b) => (a.rank - b.rank) || (a.index - b.index));
+            if (sorted.every((entry, i) => entry.child === children[i]))
+                return;
+            sorted.forEach((entry, i) => {
+                try { rightBox.set_child_at_index(entry.child, i); } catch { /* ignore */ }
+            });
+        };
+
+        const schedule = () => {
+            if (this._panelOrderIdleId)
+                return;
+            this._panelOrderIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+                this._panelOrderIdleId = 0;
+                reorder();
+                return GLib.SOURCE_REMOVE;
+            });
+        };
+
+        this._bind(rightBox, 'child-added', schedule);
+        this._bind(rightBox, 'child-removed', schedule);
+        schedule();
     }
 
     private _patchInputSourceBadge(): void {
@@ -585,9 +925,11 @@ export class TopBarManager {
     }
 
     /**
-     * macOS Native BoxPointer Open/Close:
-     * - Open : crisp ~40ms pure-opacity in-place appear (ZERO scale bounce, ZERO GNOME slide-down)
-     * - Close: silky 170ms optical fade-out dissolve (0ms when switching horizontally or activating)
+     * macOS Native BoxPointer Open/Close, spring-driven (springTable):
+     * - Open : MenuPop (0.30/0.85) scale 0.96 -> 1 from the panel edge +
+     *   leading opacity, Softness-aware, interruptible from live values.
+     * - Close: PopoverDissolve (0.24/1.0) fade + slight shrink (0ms when
+     *   switching horizontally or activating, via PopupAnimation.NONE).
      * - Skips IBus candidate bar so IME candidates snap cleanly without fade artifacts.
      */
     private _patchBoxPointerGlassAndMotion(): void {
@@ -603,6 +945,11 @@ export class TopBarManager {
         proto.open = function (animate: number, onComplete?: () => void) {
             if (!isActorAlive(this)) return;
             trackActor(this);
+            // Reopening mid-dissolve continues from the live opacity/scale;
+            // capture before the cancel/reset below destroys them.
+            const reopen = this.visible
+                ? { startOpacity: this.opacity, startScale: this.scale_x }
+                : {};
             cancelActorMotion(this);
             this.remove_all_transitions();
             this.set({ scale_x: 1.0, scale_y: 1.0, translation_x: 0, translation_y: 0 });
@@ -629,7 +976,11 @@ export class TopBarManager {
             }
             if (animate !== BoxPointer.PopupAnimation.NONE && animationsEnabled() &&
                 !this.has_style_class_name?.('candidate-popup-boxpointer')) {
-                animatePopoverOpen(this, fx);
+                // Grow out of the anchor edge: arrow on top = menu below
+                // the panel (pivot top), arrow at bottom = menu above.
+                const arrowSide = this._arrowSide ?? this.arrowSide;
+                const pivot: [number, number] = [0.5, arrowSide === St.Side.BOTTOM ? 1 : 0];
+                animateMenuPopOpen(this, fx, { pivot, ...reopen });
             } else {
                 this.opacity = 255;
                 fx?.set_blur_mix?.(1.0);
@@ -647,10 +998,12 @@ export class TopBarManager {
             cancelActorMotion(this);
             if (animate !== BoxPointer.PopupAnimation.NONE && animationsEnabled() && this.visible) {
                 const fx = isActorAlive(this.bin) ? glass.getEffect(this.bin) : null;
-                animatePopoverClose(this, fx, () => {
+                const arrowSide = this._arrowSide ?? this.arrowSide;
+                const pivot: [number, number] = [0.5, arrowSide === St.Side.BOTTOM ? 1 : 0];
+                animateMenuPopClose(this, fx, () => {
                     if (isActorAlive(this))
                         origClose.call(this, BoxPointer.PopupAnimation.NONE, onComplete);
-                });
+                }, { pivot });
                 return;
             }
             this.opacity = 255;
@@ -699,14 +1052,11 @@ export class TopBarManager {
                 this.actor.show();
                 this._arrow?.set_rotation_angle?.(Clutter.RotateAxis.Z_AXIS, 90);
                 if (animate !== BoxPointer.PopupAnimation.NONE && animationsEnabled()) {
-                    this.actor.opacity = 0;
-                    this.actor.ease({
-                        opacity: 255,
-                        duration: 50,
-                        mode: settle,
-                        onStopped: () => { if (isActorAlive(this.actor)) this.actor.opacity = 255; },
-                    });
+                    // PopoverSnap spring; interrupting a dissolve continues
+                    // from the live opacity (no reset here on purpose).
+                    animatePopoverOpen(this.actor);
                 } else {
+                    cancelActorMotion(this.actor);
                     this.actor.opacity = 255;
                 }
             };
@@ -724,13 +1074,9 @@ export class TopBarManager {
                     this.emit('menu-closed');
                 };
                 if (animate !== BoxPointer.PopupAnimation.NONE && animationsEnabled()) {
-                    this.actor.ease({
-                        opacity: 0,
-                        duration: 110,
-                        mode: settle,
-                        onComplete: finish,
-                    });
+                    animatePopoverClose(this.actor, null, finish);
                 } else {
+                    cancelActorMotion(this.actor);
                     finish();
                 }
             };
@@ -750,15 +1096,10 @@ export class TopBarManager {
                 this.isOpen = true;
                 this.box.scale_y = 1.0;
                 if (animate === BoxPointer.PopupAnimation.NONE || !animationsEnabled()) {
+                    cancelActorMotion(this.box);
                     this.box.opacity = 255;
                 } else {
-                    this.box.opacity = 0;
-                    this.box.ease({
-                        opacity: 255,
-                        duration: 50,
-                        mode: settle,
-                        onStopped: () => { if (isActorAlive(this.box)) this.box.opacity = 255; },
-                    });
+                    animatePopoverOpen(this.box);
                 }
                 this.emit('open-state-changed', true);
             };
@@ -776,13 +1117,9 @@ export class TopBarManager {
                     this.emit('menu-closed');
                 };
                 if (animate !== BoxPointer.PopupAnimation.NONE && animationsEnabled()) {
-                    this.box.ease({
-                        opacity: 0,
-                        duration: 120,
-                        mode: settle,
-                        onComplete: finish,
-                    });
+                    animatePopoverClose(this.box, null, finish);
                 } else {
+                    cancelActorMotion(this.box);
                     finish();
                 }
                 this.emit('open-state-changed', false);
@@ -1054,6 +1391,10 @@ export class TopBarManager {
     }
 
     public destroy(): void {
+        if (this._panelOrderIdleId) {
+            GLib.source_remove(this._panelOrderIdleId);
+            this._panelOrderIdleId = 0;
+        }
         if (this._fsEdgeTimerId) {
             GLib.source_remove(this._fsEdgeTimerId);
             this._fsEdgeTimerId = 0;

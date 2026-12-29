@@ -2,6 +2,14 @@ import type XdeNamespace from 'gi://Xde';
 import Shell from 'gi://Shell';
 import { GlassClarityMode, MaterialTier } from './config.js';
 
+/**
+ * @deprecated Superseded by the TS spring table in core/springTable.ts
+ * (SPRINGS + springValue/springSettleMs), which the shell now uses so the
+ * Softness setting can rescale damping live. The native Rust presets in
+ * crates/xde-core-native/src/spring.rs have no shell callers left and can
+ * be deleted in a later cleanup; these wrappers stay only so any external
+ * reference keeps compiling until then.
+ */
 export const enum SpringPreset {
     ControlCenterOpen = 0,
     ControlCenterClose = 1,
@@ -93,6 +101,7 @@ export function createMagicLampEffect(): any | null {
     return xde ? xde.MagicLampEffect.new() : null;
 }
 
+/** @deprecated Use springValue(springParamsFor(name, softness), tMs) from core/springTable.ts. */
 export function springEval(preset: SpringPreset, tMs: number, initialVelocity = 0): number {
     const xde = getNativeXde();
     if (xde && typeof xde.spring_eval === 'function')
@@ -102,6 +111,7 @@ export function springEval(preset: SpringPreset, tMs: number, initialVelocity = 
     return 1 - Math.pow(1 - t, 4);
 }
 
+/** @deprecated Use springSettleMs(springParamsFor(name, softness)) from core/springTable.ts. */
 export function springDurationMs(preset: SpringPreset): number {
     const xde = getNativeXde();
     if (xde && typeof xde.spring_duration_ms === 'function')

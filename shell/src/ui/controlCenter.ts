@@ -7,9 +7,10 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Volume from 'resource:///org/gnome/shell/ui/status/volume.js';
 import { isActorAlive, SafeModalGrab, trackActor } from '../core/actorSafe.js';
-import { ClarityKey, ConfigManager, IconStyleKey, MaterialTier, spawnManagedGtkApp, WindowControlsSide } from '../core/config.js';
+import { ConfigManager, GreenButtonAction, IconStyleKey, MaterialTier, spawnManagedGtkApp, TitlebarDoubleClickAction, WindowControlsSide } from '../core/config.js';
 import { PowerProfilesClient, PowerProfileId } from '../core/powerProfiles.js';
 import { GlassManager, SharedBackdropGroup } from '../compositor/glassManager.js';
+import { attachGel } from '../compositor/gel.js';
 import { animateControlCenterClose, animateControlCenterOpen, cancelActorMotion } from '../compositor/motion.js';
 
 const CC_WIDTH = 344;
@@ -30,7 +31,7 @@ interface GlassSliderHandle {
  * - Exact 60fps 2-phase Liquid Blur-Morph appear & reverse optical evaporate disappear.
  * - Live Wi-Fi, Bluetooth, ROG Power Profile, MPRIS Now Playing, Appearance/NightLight/Focus/
  *   Screenshot circular crystal toggles, Display Brightness & Sound Volume glass sliders,
- *   and `Edit Controls` instant Glass Clarity + Icon Finish switcher.
+ *   and `Edit Controls` continuous Liquid Glass tint slider + Icon Finish switcher.
  */
 export class MacOSControlCenter {
     private _config: ConfigManager;
@@ -75,9 +76,15 @@ export class MacOSControlCenter {
     private _soundSlider: GlassSliderHandle | null = null;
     private _editPanel: any = null;
     private _editOpen = false;
-    private _clarityButtons = new Map<ClarityKey, any>();
+    private _glassTintSlider: GlassSliderHandle | null = null;
+    private _softnessSlider: GlassSliderHandle | null = null;
     private _iconButtons = new Map<IconStyleKey, any>();
+    private _tintColorButtons = new Map<string, any>();
+    private _tintColorRow: any = null;
     private _winBtnSideButtons = new Map<WindowControlsSide, any>();
+    private _dblClickButtons = new Map<TitlebarDoubleClickAction, any>();
+    private _tileMarginButtons = new Map<boolean, any>();
+    private _greenBtnButtons = new Map<GreenButtonAction, any>();
 
     private _ifaceSettings: any = null;
     private _colorSettings: any = null;
@@ -402,6 +409,9 @@ export class MacOSControlCenter {
             x_align: Clutter.ActorAlign.CENTER,
             y_align: Clutter.ActorAlign.CENTER,
         }));
+        // Gel press deformation on the whole glass circle (transform-only,
+        // layout untouched; the attached glass effect follows the actor).
+        attachGel(btn);
         btn.connect('clicked', onClick);
         const fx = this._sharedGroup?.attachCapsule(btn, MaterialTier.FrostedLiquidGlass, 27, true);
         return { btn, fx };
@@ -457,7 +467,12 @@ export class MacOSControlCenter {
         return card;
     }
 
-    private _makeGlassSlider(title: string, iconName: string, onChange: (val: number) => void): GlassSliderHandle {
+    private _makeGlassSlider(
+        title: string,
+        iconName: string,
+        onChange: (val: number) => void,
+        opts: { glass?: boolean; leftLabel?: string; rightLabel?: string } = {},
+    ): GlassSliderHandle {
         const card = new St.BoxLayout({
             vertical: true,
             style_class: 'xde-cc-slider-card',
@@ -474,6 +489,9 @@ export class MacOSControlCenter {
             layout_manager: new Clutter.FixedLayout(),
         });
 
+        // macOS capsule slider: full-height track, white fill whose rounded
+        // edge is the handle (no thumb), icon embedded at the left inside
+        // the fill. Geometry lives in paintSlider below; colours in CSS.
         const fill = new St.Widget({
             style_class: 'xde-cc-slider-fill',
             x: 0,
@@ -483,10 +501,10 @@ export class MacOSControlCenter {
         });
         const icon = new St.Icon({
             icon_name: iconName,
-            icon_size: 14,
+            icon_size: 15,
             style_class: 'xde-cc-slider-icon',
-            x: 8,
-            y: 7,
+            x: 9,
+            y: 6,
         });
         const thumb = new St.Widget({
             style_class: 'xde-cc-slider-thumb',
@@ -494,14 +512,30 @@ export class MacOSControlCenter {
             y: 6,
             width: 16,
             height: 16,
+            visible: false,
         });
 
-        const rail = new St.Widget({ style_class: 'xde-cc-slider-rail', x: 24, y: 11, height: 6 });
+        const rail = new St.Widget({ style_class: 'xde-cc-slider-rail', x: 0, y: 0, height: 28 });
         trackWrap.add_child(rail);
         trackWrap.add_child(fill);
         trackWrap.add_child(thumb);
         trackWrap.add_child(icon);
         card.add_child(trackWrap);
+        if (opts.leftLabel || opts.rightLabel) {
+            const ends = new St.BoxLayout({ x_expand: true });
+            ends.add_child(new St.Label({
+                text: opts.leftLabel ?? '',
+                style_class: 'xde-cc-edit-hint',
+                x_expand: true,
+                x_align: Clutter.ActorAlign.START,
+            }));
+            ends.add_child(new St.Label({
+                text: opts.rightLabel ?? '',
+                style_class: 'xde-cc-edit-hint',
+                x_align: Clutter.ActorAlign.END,
+            }));
+            card.add_child(ends);
+        }
 
         let value = 0.7;
         let dragging = false;
@@ -511,20 +545,26 @@ export class MacOSControlCenter {
                 return;
             const w = Math.max(60, trackWrap.width || (CC_WIDTH - 28));
             const clamped = Math.max(0, Math.min(1, value));
-            rail.width = w - 32;
-            fill.set_position(24, 11);
-            fill.set_size(Math.max(0, Math.round(rail.width * clamped)), 6);
+            rail.set_position(0, 0);
+            rail.set_size(w, 28);
+            // Minimum 28px fill nub so the embedded icon always sits on the
+            // white fill like macOS, even near zero.
+            fill.set_position(0, 0);
+            fill.set_size(clamped <= 0 ? 0 : Math.max(28, Math.round(w * clamped)), 28);
             fill.visible = clamped > 0;
-            icon.set_position(0, 7);
-            thumb.set_position(16 + Math.round(rail.width * clamped), 6);
-            // Refraction samples beyond the thumb damage rectangle.
+            icon.set_position(9, 6);
+            // Icon is dark on the white fill, light on the bare track.
+            icon.set_style(clamped > 0.02
+                ? 'color: rgba(20, 22, 26, 0.88);'
+                : 'color: rgba(255, 255, 255, 0.72);');
+            thumb.visible = false;
             if (this._root?.mapped) this._root.queue_redraw();
         };
 
         const updateFromX = (stageX: number) => {
             const [tx] = trackWrap.get_transformed_position();
             const w = Math.max(60, trackWrap.width || (CC_WIDTH - 28));
-            value = Math.max(0, Math.min(1, (stageX - tx - 24) / Math.max(1, w - 32)));
+            value = Math.max(0, Math.min(1, (stageX - tx) / Math.max(1, w)));
             paintSlider();
             onChange(value);
         };
@@ -559,7 +599,13 @@ export class MacOSControlCenter {
             return Clutter.EVENT_PROPAGATE;
         });
 
-        this._sharedGroup?.attachCapsule(card, MaterialTier.CapsuleLiquidGlass, 24, true);
+        if (opts.glass !== false) {
+            this._sharedGroup?.attachCapsule(card, MaterialTier.CapsuleLiquidGlass, 24, true);
+        } else {
+            // Embedded in another glass card (Edit drawer): no nested capsule
+            // background/padding of its own, just the track + labels.
+            card.set_style('background-color: transparent; padding: 0;');
+        }
 
         return {
             card,
@@ -582,30 +628,77 @@ export class MacOSControlCenter {
             reactive: true,
         });
 
-        card.add_child(new St.Label({ text: 'Liquid Glass Clarity', style_class: 'xde-cc-slider-title' }));
-        const cRow = new St.BoxLayout({ style_class: 'xde-cc-seg-row', x_expand: true });
-        for (const [key, label] of [['clear', 'Ultra Clear'], ['balanced', 'Balanced'], ['frosted', 'Frosted']] as const) {
-            const b = new St.Button({ label, style_class: 'xde-cc-seg-btn', x_expand: true, reactive: true });
-            b.connect('clicked', () => this._config.setClarity(key));
-            cRow.add_child(b);
-            this._clarityButtons.set(key, b);
-        }
-        card.add_child(cRow);
+        // macOS 27 continuous Liquid Glass transparency slider (ultra-clear ->
+        // fully tinted), replacing the old clear/balanced/frosted preset row.
+        // Dragging applies live and persists via `glass-tint`; the legacy
+        // preset key is kept synced by ConfigManager for rollback.
+        this._glassTintSlider = this._makeGlassSlider(
+            'Liquid Glass',
+            'circle-half-full-symbolic',
+            (val) => this._config.setGlassTint(Math.round(val * 100) / 100),
+            { glass: false, leftLabel: 'Clear', rightLabel: 'Tinted' },
+        );
+        this._glassTintSlider.setValue(this._config.current.glassTint);
+        card.add_child(this._glassTintSlider.card);
+
+        // Animation Softness: rescales spring damping (firm <-> loose).
+        // Dragging applies live — config onChange syncs it into
+        // animationPolicy, and springs/gel read it per frame / per press,
+        // so even the release wobble of the next tap reflects the drag.
+        this._softnessSlider = this._makeGlassSlider(
+            'Softness',
+            'weather-fog-symbolic',
+            (val) => this._config.setAnimationSoftness(Math.round(val * 100) / 100),
+            { glass: false, leftLabel: 'Firm', rightLabel: 'Soft' },
+        );
+        this._softnessSlider.setValue(this._config.current.animationSoftness);
+        card.add_child(this._softnessSlider.card);
 
         card.add_child(new St.Label({ text: 'App Icon Style', style_class: 'xde-cc-slider-title' }));
         const iRow = new St.BoxLayout({ style_class: 'xde-cc-seg-row', x_expand: true });
-        for (const [key, label] of [['default', 'Default'], ['dark', 'Dark'], ['clear', 'Clear']] as const) {
+        const restartIcons = () => {
+            try {
+                GLib.spawn_command_line_async('systemctl --user restart xde-icons.service');
+            } catch (e) { console.warn('XDE icon update failed', e); }
+        };
+        for (const [key, label] of [['default', 'Default'], ['dark', 'Dark'], ['clear', 'Clear'], ['tinted', 'Tinted']] as const) {
             const b = new St.Button({ label, style_class: 'xde-cc-seg-btn', x_expand: true, reactive: true });
             b.connect('clicked', () => {
                 this._config.setIconStyle(key);
-                try {
-                    GLib.spawn_command_line_async('systemctl --user restart xde-icons.service');
-                } catch (e) { console.warn('XDE icon update failed', e); }
+                restartIcons();
             });
             iRow.add_child(b);
             this._iconButtons.set(key, b);
         }
         card.add_child(iRow);
+
+        // macOS tinted icons take a single colour: by default the system
+        // accent colour, or a fixed colour picked here ('' = follow accent).
+        // Only shown while the tinted style is active.
+        this._tintColorRow = new St.BoxLayout({ style_class: 'xde-cc-seg-row', x_expand: true });
+        const accentBtn = new St.Button({
+            label: 'Accent', style_class: 'xde-cc-seg-btn', x_expand: true, reactive: true,
+        });
+        accentBtn.connect('clicked', () => {
+            this._config.setIconTintColor('');
+            restartIcons();
+        });
+        this._tintColorRow.add_child(accentBtn);
+        this._tintColorButtons.set('', accentBtn);
+        for (const hex of ['#0a84ff', '#bf5af2', '#ff375f', '#ff9f0a', '#ffd60a', '#30d158', '#64d2ff', '#98989f']) {
+            const sw = new St.Button({
+                style_class: 'xde-cc-seg-btn', reactive: true, width: 26, height: 26,
+                accessible_name: `Tint colour ${hex}`,
+            });
+            sw.set_style(`background-color: ${hex}; border-radius: 13px;`);
+            sw.connect('clicked', () => {
+                this._config.setIconTintColor(hex);
+                restartIcons();
+            });
+            this._tintColorRow.add_child(sw);
+            this._tintColorButtons.set(hex, sw);
+        }
+        card.add_child(this._tintColorRow);
 
         card.add_child(new St.Label({ text: 'Window Buttons', style_class: 'xde-cc-slider-title' }));
         const wRow = new St.BoxLayout({ style_class: 'xde-cc-seg-row', x_expand: true });
@@ -616,6 +709,39 @@ export class MacOSControlCenter {
             this._winBtnSideButtons.set(key, b);
         }
         card.add_child(wRow);
+
+        // macOS Desktop & Dock > Windows: title-bar double-click action,
+        // tiled-window margins, and the green traffic-light action.
+        card.add_child(new St.Label({ text: 'Title Bar Double-Click', style_class: 'xde-cc-slider-title' }));
+        const dRow = new St.BoxLayout({ style_class: 'xde-cc-seg-row', x_expand: true });
+        for (const [key, label] of [['zoom', 'Zoom'], ['fill', 'Fill'], ['minimize', 'Minimize'], ['none', 'None']] as const) {
+            const b = new St.Button({ label, style_class: 'xde-cc-seg-btn', x_expand: true, reactive: true });
+            b.connect('clicked', () => this._config.setTitlebarDoubleClickAction(key));
+            dRow.add_child(b);
+            this._dblClickButtons.set(key, b);
+        }
+        card.add_child(dRow);
+
+        card.add_child(new St.Label({ text: 'Tiled Window Margins', style_class: 'xde-cc-slider-title' }));
+        const mRow = new St.BoxLayout({ style_class: 'xde-cc-seg-row', x_expand: true });
+        for (const [key, label] of [[true, 'On'], [false, 'Off']] as const) {
+            const b = new St.Button({ label, style_class: 'xde-cc-seg-btn', x_expand: true, reactive: true });
+            b.connect('clicked', () => this._config.setTileMargins(key));
+            mRow.add_child(b);
+            this._tileMarginButtons.set(key, b);
+        }
+        card.add_child(mRow);
+
+        card.add_child(new St.Label({ text: 'Green Button Click', style_class: 'xde-cc-slider-title' }));
+        const gRow = new St.BoxLayout({ style_class: 'xde-cc-seg-row', x_expand: true });
+        for (const [key, label] of [['fullscreen', 'Full Screen'], ['zoom', 'Zoom']] as const) {
+            const b = new St.Button({ label, style_class: 'xde-cc-seg-btn', x_expand: true, reactive: true });
+            b.connect('clicked', () => this._config.setGreenButtonAction(key));
+            gRow.add_child(b);
+            this._greenBtnButtons.set(key, b);
+        }
+        card.add_child(gRow);
+
         const hint = new St.Label({
             text: 'Applies to XDE only. Restart open apps if buttons do not move.',
             style_class: 'xde-cc-edit-hint',
@@ -629,16 +755,39 @@ export class MacOSControlCenter {
     }
 
     private _syncEditPills(): void {
-        for (const [k, b] of this._clarityButtons) {
-            if (k === this._config.current.glassClarity) b.add_style_class_name('active');
-            else b.remove_style_class_name('active');
-        }
+        this._glassTintSlider?.setValue(this._config.current.glassTint);
+        this._softnessSlider?.setValue(this._config.current.animationSoftness);
         for (const [k, b] of this._iconButtons) {
             if (k === this._config.current.iconStyle) b.add_style_class_name('active');
             else b.remove_style_class_name('active');
         }
+        if (isActorAlive(this._tintColorRow))
+            this._tintColorRow.visible = this._config.current.iconStyle === 'tinted';
+        for (const [k, b] of this._tintColorButtons) {
+            const active = k === this._config.current.iconTintColor;
+            if (active) b.add_style_class_name('active');
+            else b.remove_style_class_name('active');
+            // Swatches carry their colour inline, which would hide the
+            // .active background; mark selection with a ring instead.
+            if (k !== '' && isActorAlive(b)) {
+                b.set_style(`background-color: ${k}; border-radius: 13px;` +
+                    `border: 2px solid ${active ? 'rgba(255,255,255,0.95)' : 'rgba(255,255,255,0.25)'};`);
+            }
+        }
         for (const [k, b] of this._winBtnSideButtons) {
             if (k === this._config.current.windowControlsSide) b.add_style_class_name('active');
+            else b.remove_style_class_name('active');
+        }
+        for (const [k, b] of this._dblClickButtons) {
+            if (k === this._config.current.titlebarDoubleClickAction) b.add_style_class_name('active');
+            else b.remove_style_class_name('active');
+        }
+        for (const [k, b] of this._tileMarginButtons) {
+            if (k === this._config.current.tileMargins) b.add_style_class_name('active');
+            else b.remove_style_class_name('active');
+        }
+        for (const [k, b] of this._greenBtnButtons) {
+            if (k === this._config.current.greenButtonAction) b.add_style_class_name('active');
             else b.remove_style_class_name('active');
         }
     }

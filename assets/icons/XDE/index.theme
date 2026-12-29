@@ -1,8 +1,8 @@
 [Icon Theme]
 Name=XDE
 Comment=XDE native icons and pointers
-Inherits=hicolor
-Directories=scalable/places,scalable/apps,scalable/actions
+Inherits=Adwaita,hicolor
+Directories=scalable/places,scalable/apps,scalable/actions,cursors
 
 [scalable/places]
 Size=64
@@ -24,3 +24,11 @@ Type=Scalable
 MinSize=12
 MaxSize=96
 Context=Actions
+
+# Xcursor set (binary Xcursor files in cursors/). Declared so cursor-theme='XDE'
+# resolves through the icon-theme machinery; shapes XDE does not ship fall back
+# to the inherited Adwaita cursors.
+[cursors]
+Size=24
+Type=Fixed
+Context=Cursors
