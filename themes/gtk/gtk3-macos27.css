@@ -672,15 +672,15 @@ window { font-family: "Inter", "Noto Sans CJK SC", sans-serif; font-size: 13px; 
 window headerbar label.title, window headerbar .title { font-weight: 600; }
 window headerbar .subtitle, window .caption { font-size: 11px; }
 window headerbar {
-    border-radius: 14px 14px 0 0;
-    box-shadow: inset 0 -1px 0 alpha(currentColor, 0.12), inset 0 1px 0 alpha(currentColor, 0.05);
+    border-radius: 0;
+    box-shadow: inset 0 -1px 0 alpha(currentColor, 0.06);
 }
-window .sidebar-pane headerbar { border-radius: 14px 0 0 0; }
-window .content-pane headerbar { border-radius: 0 14px 0 0; }
+window .sidebar-pane headerbar { border-radius: 0; }
+window .content-pane headerbar { border-radius: 0; }
 window headerbar button:not(.close):not(.maximize):not(.minimize) {
     transition: background-color 110ms ease-out;
 }
-window popover > contents, window menu { border-radius: 14px; padding: 5px; }
+window popover > contents, window menu { border-radius: 13px; padding: 5px; }
 window popover modelbutton, window menu menuitem { min-height: 24px; padding: 1px 9px; border-radius: 8px; }
 window popover modelbutton:hover, window menu menuitem:hover { background-color: #0a74df; color: white; }
 window entry:not(.flat), window spinbutton { border-radius: 8px; }
@@ -692,7 +692,7 @@ window .navigation-sidebar row, window placessidebar row {
     min-height: 28px; border-radius: 10px; padding: 0 6px;
 }
 window .navigation-sidebar row:selected, window placessidebar row:selected { background-color: rgba(95, 145, 208, 0.32); }
-window headerbar button.flat:not(.close):not(.maximize):not(.minimize) { border-radius: 7px; }
+window headerbar button.flat:not(.close):not(.maximize):not(.minimize) { border-radius: 9999px; }
 window headerbar button.flat:hover:not(.close):not(.maximize):not(.minimize) { background-color: alpha(currentColor, 0.09); }
 window headerbar button.flat:active:not(.close):not(.maximize):not(.minimize),
 window headerbar button.flat:checked:not(.close):not(.maximize):not(.minimize) { background-color: alpha(currentColor, 0.15); }

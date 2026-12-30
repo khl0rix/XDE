@@ -11,9 +11,13 @@ import { ConfigManager, GreenButtonAction, IconStyleKey, MaterialTier, spawnMana
 import { PowerProfilesClient, PowerProfileId } from '../core/powerProfiles.js';
 import { GlassManager, SharedBackdropGroup } from '../compositor/glassManager.js';
 import { attachGel } from '../compositor/gel.js';
-import { animateControlCenterClose, animateControlCenterOpen, cancelActorMotion } from '../compositor/motion.js';
+import { particleFade } from '../compositor/particleFade.js';
+import { runSpringTimeline, cancelActorMotion } from '../compositor/motion.js';
 
-const CC_WIDTH = 344;
+const CELL = 64;
+const GAP = 12;
+const SPAN = 2 * CELL + GAP;
+const CC_WIDTH = 2 * SPAN + GAP;
 
 interface GlassSliderHandle {
     card: any;
@@ -60,6 +64,7 @@ export class MacOSControlCenter {
     private _powerBadge: any = null;
 
     private _mediaTitle: any = null;
+    private _mediaControls: any = null;
     private _mediaArtist: any = null;
     private _mediaPlayIcon: any = null;
     private _activeMprisBus: string | null = null;
@@ -70,7 +75,6 @@ export class MacOSControlCenter {
     private _nightBtn: any = null;
     private _focusFx: any = null;
     private _focusBtn: any = null;
-    private _focusSubtitle: any = null;
 
     private _displaySlider: GlassSliderHandle | null = null;
     private _soundSlider: GlassSliderHandle | null = null;
@@ -227,12 +231,14 @@ export class MacOSControlCenter {
 
         this._root.add_child(this._content);
         this._overlay.add_child(this._root);
+        try { this._overlay.set_offscreen_redirect?.(0 as any); } catch { /* ignore */ }
+        const captureAnchor = this._glass.addPanelSurround(this._overlay, this._root, this._content, 22);
         Main.uiGroup.add_child(this._overlay);
         trackActor(this._overlay);
         trackActor(this._root);
         trackActor(this._content);
 
-        this._sharedGroup = this._glass.createSharedGroup(this._root, 10);
+        this._sharedGroup = this._glass.createSharedGroup(this._root, 10.5, captureAnchor);
 
         // 0. Privacy indicator pill (auto-shown when recording/mic active)
         this._privacyPill = new St.BoxLayout({
@@ -246,9 +252,9 @@ export class MacOSControlCenter {
         this._content.add_child(this._privacyPill);
         this._sharedGroup.attachCapsule(this._privacyPill, MaterialTier.CapsuleLiquidGlass, 14, false);
 
-        // 1. Top 2-column row: Left (Wi-Fi / Bluetooth / Power pills) + Right (2x2 Now Playing card)
+        // Two stacked pills and a square media tile share the same span.
         const topRow = new St.BoxLayout({ style_class: 'xde-cc-row', x_expand: true });
-        const leftCol = new St.BoxLayout({ vertical: true, style_class: 'xde-cc-left-col', width: 166 });
+        const leftCol = new St.BoxLayout({ vertical: true, style_class: 'xde-cc-left-col', width: SPAN });
 
         const wifiTile = this._makeCapsulePill('network-wireless-symbolic', 'Wi-Fi', 'Connected', () => this._toggleWifi());
         this._wifiSubtitle = wifiTile.subtitle;
@@ -266,7 +272,7 @@ export class MacOSControlCenter {
         });
         leftCol.add_child(btTile.actor);
 
-        const pwrTile = this._makeCapsulePill('power-profile-balanced-symbolic', 'Power Mode', 'Balanced', () => {
+        const pwrTile = this._makeCapsulePill('power-profile-balanced-symbolic', 'Power', 'Balanced', () => {
             const order: PowerProfileId[] = ['power-saver', 'balanced', 'performance'];
             const idx = order.indexOf(this._power.activeProfile as PowerProfileId);
             this._power.setProfile(order[(idx + 1) % order.length]);
@@ -282,18 +288,18 @@ export class MacOSControlCenter {
         topRow.add_child(mediaCard);
         this._content.add_child(topRow);
 
-        // Two rows of quick actions, with power and focus in the last column.
+        // Mirror the two-cell spans across the two shortcut rows.
         const midRow = new St.BoxLayout({ style_class: 'xde-cc-circle-row', x_expand: true });
 
         const darkCircle = this._makeCircleToggle('weather-clear-night-symbolic', 'Appearance', () => this._toggleDarkMode());
         this._darkBtn = darkCircle.btn;
         this._darkFx = darkCircle.fx;
-        midRow.add_child(darkCircle.btn);
+        midRow.add_child(pwrTile.actor);
 
         const nightCircle = this._makeCircleToggle('night-light-symbolic', 'Night Light', () => this._toggleNightLight());
         this._nightBtn = nightCircle.btn;
         this._nightFx = nightCircle.fx;
-        midRow.add_child(nightCircle.btn);
+
 
         const shotCircle = this._makeCircleToggle('applets-screenshooter-symbolic', 'Screenshot', () => {
             this.close();
@@ -302,30 +308,26 @@ export class MacOSControlCenter {
                 return GLib.SOURCE_REMOVE;
             });
         });
-        const addSettingsAction = (row: any, icon: string, name: string, panel: string) => {
-            const action = this._makeCircleToggle(icon, name, () => {
-                this.close(true);
-                spawnManagedGtkApp('gnome-control-center ' + panel);
-            });
-            row.add_child(action.btn);
-        };
-        addSettingsAction(midRow, 'video-display-symbolic', 'Displays', 'display');
-        midRow.add_child(pwrTile.actor);
+        midRow.add_child(shotCircle.btn);
+        const display = this._makeCircleToggle('video-display-symbolic', 'Displays', () => {
+            this.close();
+            spawnManagedGtkApp('gnome-control-center display');
+        });
+        midRow.add_child(display.btn);
         this._content.add_child(midRow);
 
         const lowerRow = new St.BoxLayout({ style_class: 'xde-cc-circle-row', x_expand: true });
-        lowerRow.add_child(shotCircle.btn);
-        addSettingsAction(lowerRow, 'audio-headphones-symbolic', 'Audio devices', 'sound');
-        addSettingsAction(lowerRow, 'preferences-system-symbolic', 'System settings', 'system');
+        lowerRow.add_child(darkCircle.btn);
+        lowerRow.add_child(nightCircle.btn);
 
         // Focus (Do Not Disturb) pill beside the circles
         const focusBtn = new St.Button({
-            style_class: 'xde-cc-focus-pill',
+            style_class: 'xde-cc-focus-pill', width: SPAN, height: CELL,
             reactive: true,
             can_focus: true,
             x_expand: true,
         });
-        const focusBox = new St.BoxLayout({ style_class: 'xde-cc-focus-inner', y_align: Clutter.ActorAlign.CENTER });
+        const focusBox = new St.BoxLayout({ style_class: 'xde-cc-focus-inner', x_expand: true, x_align: Clutter.ActorAlign.FILL, y_align: Clutter.ActorAlign.CENTER });
         const focusBadge = new St.Bin({
             style_class: 'xde-cc-icon-badge muted',
             child: new St.Icon({ icon_name: 'notifications-disabled-symbolic', icon_size: 16 }),
@@ -333,8 +335,6 @@ export class MacOSControlCenter {
         });
         const focusTxt = new St.BoxLayout({ vertical: true, y_align: Clutter.ActorAlign.CENTER });
         focusTxt.add_child(new St.Label({ text: 'Focus', style_class: 'xde-cc-pill-title' }));
-        this._focusSubtitle = new St.Label({ text: 'Off', style_class: 'xde-cc-pill-sub' });
-        focusTxt.add_child(this._focusSubtitle);
         this._focusBadge = focusBadge;
         focusBox.add_child(focusBadge);
         focusBox.add_child(focusTxt);
@@ -342,7 +342,7 @@ export class MacOSControlCenter {
         focusBtn.connect('clicked', () => this._toggleFocus());
         this._focusBtn = focusBtn;
         lowerRow.add_child(focusBtn);
-        this._focusFx = this._sharedGroup.attachCapsule(focusBtn, MaterialTier.CapsuleLiquidGlass, 28, true);
+        this._focusFx = this._sharedGroup.attachCapsule(focusBtn, MaterialTier.CapsuleLiquidGlass, CELL / 2, true);
 
         this._content.add_child(lowerRow);
 
@@ -379,7 +379,7 @@ export class MacOSControlCenter {
 
     private _makeCapsulePill(iconName: string, title: string, sub: string, onClick: () => void) {
         const btn = new St.Button({
-            style_class: 'xde-cc-capsule',
+            style_class: 'xde-cc-capsule', width: SPAN, height: CELL,
             reactive: true,
             can_focus: true,
             x_expand: true,
@@ -400,7 +400,7 @@ export class MacOSControlCenter {
         row.add_child(txt);
         btn.set_child(row);
         btn.connect('clicked', onClick);
-        this._sharedGroup?.attachCapsule(btn, MaterialTier.CapsuleLiquidGlass, 27, true);
+        this._sharedGroup?.attachCapsule(btn, MaterialTier.CapsuleLiquidGlass, CELL / 2, true);
         return { actor: btn, subtitle: subLbl, badge };
     }
 
@@ -410,8 +410,8 @@ export class MacOSControlCenter {
             accessible_name: accessibleName,
             reactive: true,
             can_focus: true,
-            width: 54,
-            height: 54,
+            width: CELL,
+            height: CELL,
         });
         btn.set_child(new St.Icon({
             icon_name: iconName,
@@ -423,7 +423,7 @@ export class MacOSControlCenter {
         // layout untouched; the attached glass effect follows the actor).
         attachGel(btn);
         btn.connect('clicked', onClick);
-        const fx = this._sharedGroup?.attachCapsule(btn, MaterialTier.FrostedLiquidGlass, 27, true);
+        const fx = this._sharedGroup?.attachCapsule(btn, MaterialTier.CrystalClearLens, CELL / 2, true);
         return { btn, fx };
     }
 
@@ -431,8 +431,8 @@ export class MacOSControlCenter {
         const card = new St.BoxLayout({
             vertical: true,
             style_class: 'xde-cc-media-card',
-            width: 168,
-            height: 120,
+            width: SPAN,
+            height: SPAN,
             reactive: true,
         });
 
@@ -454,7 +454,8 @@ export class MacOSControlCenter {
         const details = new St.BoxLayout({ vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER });
         details.add_child(this._mediaTitle);
         details.add_child(this._mediaArtist);
-        artRow.add_child(details);
+        card.add_child(details);
+        this._mediaArtist.visible = false;
 
         const controls = new St.BoxLayout({ style_class: 'xde-cc-media-controls', x_align: Clutter.ActorAlign.CENTER });
         const mkCtrl = (iconName: string, method: string) => {
@@ -471,9 +472,11 @@ export class MacOSControlCenter {
         controls.add_child(prev.b);
         controls.add_child(play.b);
         controls.add_child(next.b);
+        controls.opacity = 100;
+        this._mediaControls = controls;
         card.add_child(controls);
 
-        this._sharedGroup?.attachCapsule(card, MaterialTier.CapsuleLiquidGlass, 14, true);
+        this._sharedGroup?.attachCapsule(card, MaterialTier.CapsuleLiquidGlass, 32, true);
         return card;
     }
 
@@ -499,9 +502,7 @@ export class MacOSControlCenter {
             layout_manager: new Clutter.FixedLayout(),
         });
 
-        // macOS capsule slider: full-height track, white fill whose rounded
-        // edge is the handle (no thumb), icon embedded at the left inside
-        // the fill. Geometry lives in paintSlider below; colours in CSS.
+        // Keep the hit target tall while painting a narrow track.
         const fill = new St.Widget({
             style_class: 'xde-cc-slider-fill',
             x: 0,
@@ -530,7 +531,35 @@ export class MacOSControlCenter {
         trackWrap.add_child(fill);
         trackWrap.add_child(thumb);
         trackWrap.add_child(icon);
-        card.add_child(trackWrap);
+        const endIcon = new St.Icon({
+            icon_name: title === 'Display' ? 'display-brightness-symbolic' : 'audio-volume-high-symbolic',
+            icon_size: 16, y: 6, visible: opts.glass !== false,
+        });
+        trackWrap.add_child(endIcon);
+        if (title === 'Sound') {
+            const row = new St.BoxLayout({ style: 'spacing: 10px;', x_expand: true });
+            row.add_child(trackWrap);
+            const output = new St.Button({
+                accessible_name: 'Sound output', style_class: 'xde-cc-audio-output',
+                child: new St.Icon({ icon_name: 'audio-headphones-symbolic', icon_size: 14 }),
+                width: 26, height: 26, y_align: Clutter.ActorAlign.CENTER,
+                reactive: true, can_focus: true,
+            });
+            output.connect('clicked', () => {
+                this.close();
+                spawnManagedGtkApp('gnome-control-center sound');
+            });
+            row.add_child(output);
+            card.add_child(row);
+        } else {
+            card.add_child(trackWrap);
+        }
+        const compact = opts.glass !== false;
+        if (compact) {
+            card.height = CELL;
+            icon.icon_name = title === 'Display' ? 'display-brightness-symbolic' : 'audio-volume-low-symbolic';
+            icon.icon_size = 12;
+        }
         if (opts.leftLabel || opts.rightLabel) {
             const ends = new St.BoxLayout({ x_expand: true });
             ends.add_child(new St.Label({
@@ -550,23 +579,24 @@ export class MacOSControlCenter {
         let value = 0.7;
         let dragging = false;
 
+        const inset = compact ? 21 : 0;
         const paintSlider = () => {
             if (!trackWrap.mapped && !trackWrap.has_allocation?.())
                 return;
             const w = Math.max(60, trackWrap.width || (CC_WIDTH - 28));
             const clamped = Math.max(0, Math.min(1, value));
-            rail.set_position(0, 0);
-            rail.set_size(w, 28);
-            // Minimum 28px fill nub so the embedded icon always sits on the
-            // white fill like macOS, even near zero.
-            fill.set_position(0, 0);
-            fill.set_size(clamped <= 0 ? 0 : Math.max(28, Math.round(w * clamped)), 28);
+            const width = Math.max(1, w - inset * 2);
+            const height = compact ? 4 : 28;
+            const y = (28 - height) / 2;
+            rail.set_position(inset, y);
+            rail.set_size(width, height);
+            fill.set_position(inset, y);
+            fill.set_size(Math.max(height, Math.round(width * clamped)), height);
             fill.visible = clamped > 0;
-            icon.set_position(9, 6);
-            // Icon is dark on the white fill, light on the bare track.
-            icon.set_style(clamped > 0.02
-                ? 'color: rgba(20, 22, 26, 0.88);'
-                : 'color: rgba(255, 255, 255, 0.72);');
+            icon.set_position(compact ? 0 : 9, compact ? 8 : 6);
+            endIcon.x = w - 16;
+            icon.set_style(!compact && clamped > 0.02
+                ? 'color: rgba(20,22,26,0.88);' : 'color: white;');
             thumb.visible = false;
             if (this._root?.mapped) this._root.queue_redraw();
         };
@@ -574,7 +604,7 @@ export class MacOSControlCenter {
         const updateFromX = (stageX: number) => {
             const [tx] = trackWrap.get_transformed_position();
             const w = Math.max(60, trackWrap.width || (CC_WIDTH - 28));
-            value = Math.max(0, Math.min(1, (stageX - tx) / Math.max(1, w)));
+            value = Math.max(0, Math.min(1, (stageX - tx - inset) / Math.max(1, w - 2 * inset)));
             paintSlider();
             onChange(value);
         };
@@ -610,7 +640,7 @@ export class MacOSControlCenter {
         });
 
         if (opts.glass !== false) {
-            this._sharedGroup?.attachCapsule(card, MaterialTier.CapsuleLiquidGlass, 14, true);
+            this._sharedGroup?.attachCapsule(card, MaterialTier.CapsuleLiquidGlass, CELL / 2, true);
         } else {
             // Embedded in another glass card (Edit drawer): no nested capsule
             // background/padding of its own, just the track + labels.
@@ -810,6 +840,15 @@ export class MacOSControlCenter {
         }
         card.add_child(gRow);
 
+        for (const [label, panel] of [['Audio devices', 'sound'], ['System settings', 'system']]) {
+            const button = new St.Button({ label, style_class: 'xde-cc-seg-btn', reactive: true });
+            button.connect('clicked', () => {
+                this.close();
+                spawnManagedGtkApp('gnome-control-center ' + panel);
+            });
+            card.add_child(button);
+        }
+
         const hint = new St.Label({
             text: 'Tip: Drag a Dock divider up/down to resize the Dock. Restart open apps if window buttons do not move.',
             style_class: 'xde-cc-edit-hint',
@@ -817,7 +856,7 @@ export class MacOSControlCenter {
         hint.clutter_text.line_wrap = true;
         card.add_child(hint);
 
-        this._sharedGroup?.attachCapsule(wrapper, MaterialTier.CapsuleLiquidGlass, 14, true);
+        this._sharedGroup?.attachCapsule(wrapper, MaterialTier.CapsuleLiquidGlass, 22, true);
         this._syncEditPills();
         return wrapper;
     }
@@ -972,7 +1011,7 @@ export class MacOSControlCenter {
         applyActive(this._nightBtn, this._nightFx, isNight);
         applyActive(this._focusBtn, this._focusFx, isDnd);
         this._focusBadge.style_class = isDnd ? 'xde-cc-icon-badge active' : 'xde-cc-icon-badge muted';
-        if (this._focusSubtitle) this._focusSubtitle.text = isDnd ? 'Do Not Disturb' : 'Off';
+        this._focusBtn.accessible_name = isDnd ? 'Focus, Do Not Disturb' : 'Focus, Off';
     }
 
     private _syncMpris(): void {
@@ -985,9 +1024,10 @@ export class MacOSControlCenter {
                         const [names] = conn.call_finish(res).deep_unpack() as [string[]];
                         const player = names.find(n => n.startsWith('org.mpris.MediaPlayer2.'));
                         this._activeMprisBus = player ?? null;
+                        if (isActorAlive(this._mediaControls)) this._mediaControls.opacity = player ? 255 : 100;
                         if (!player) {
                             if (this._mediaTitle) this._mediaTitle.text = 'Not Playing';
-                            if (this._mediaArtist) this._mediaArtist.text = 'Music';
+                            if (this._mediaArtist) this._mediaArtist.visible = false;
                             if (this._mediaPlayIcon) this._mediaPlayIcon.icon_name = 'media-playback-start-symbolic';
                             return;
                         }
@@ -1004,7 +1044,7 @@ export class MacOSControlCenter {
                                     const artists = meta['xesam:artist']?.deep_unpack?.();
                                     const artist = Array.isArray(artists) ? artists.join(', ') : (artists || 'Media');
                                     if (this._mediaTitle) this._mediaTitle.text = String(title);
-                                    if (this._mediaArtist) this._mediaArtist.text = String(artist);
+                                    if (this._mediaArtist) this._mediaArtist.set({ text: String(artist), visible: true });
                                     if (this._mediaPlayIcon) {
                                         this._mediaPlayIcon.icon_name = status === 'Playing'
                                             ? 'media-playback-pause-symbolic'
@@ -1077,6 +1117,21 @@ export class MacOSControlCenter {
         return this._isOpen;
     }
 
+    private _reveal(p: number): void {
+        this._content.opacity = Math.round(255 * p);
+        particleFade(this._content, p);
+    }
+
+    private _fade(opening: boolean, done: () => void): void {
+        const content = this._content;
+        const start = content.opacity / 255;
+        const end = opening ? 1 : 0;
+        runSpringTimeline(content, (opening ? 190 : 165) * Math.abs(end - start), (_, t) => {
+            const p = start + (end - start) * (t * t * (3 - 2 * t));
+            this._reveal(p);
+        }, done);
+    }
+
     public open(immediate = false): void {
         if (this._isOpen || !this._overlay || !this._root) return;
         this._onBeforeOpen?.(immediate);
@@ -1095,17 +1150,23 @@ export class MacOSControlCenter {
             this._overlay.set_position(mon.x, mon.y);
             this._overlay.set_size(mon.width, mon.height);
             const panelH = Main.panel?.height || 28;
-            this._root.set_position(mon.width - CC_WIDTH - 12, panelH + 8);
+            const rootX = Math.max(8, mon.width - CC_WIDTH - 14);
+            this._root.set_position(rootX, panelH + 8);
+            const available = mon.height - panelH - 8 - 20;
+            this._editPanel.get_first_child().set_style(
+                'max-height: ' + Math.max(80, Math.min(440, available - 560)) + 'px;');
         }
 
         this._syncState();
         this._overlay.reactive = true;
+        if (!this._overlay.visible && !immediate) this._content.opacity = 0;
         this._overlay.visible = true;
         this._sharedGroup?.syncAll();
         this._grab.acquire(this._overlay, Shell.ActionMode.POPUP);
 
         if (immediate) {
             cancelActorMotion(this._content);
+            particleFade(this._content, 1);
             this._content.set({ translation_y: 0, scale_x: 1.0, scale_y: 1.0, opacity: 255 });
             for (const fx of (this._sharedGroup?.effects ?? [])) {
                 fx?.set_blur_mix?.(1.0);
@@ -1115,7 +1176,7 @@ export class MacOSControlCenter {
             return;
         }
 
-        animateControlCenterOpen(this._content, this._sharedGroup?.effects ?? [], () => {
+        this._fade(true, () => {
             this._sharedGroup?.syncAll();
         });
     }
@@ -1137,6 +1198,7 @@ export class MacOSControlCenter {
         if (immediate) {
             this._animatingClose = false;
             cancelActorMotion(this._content);
+            particleFade(this._content, 1);
             try { this._content.remove_effect_by_name?.('xde-motion-blur'); } catch { /* ignore */ }
             this._content.set({ translation_y: 0, scale_x: 1.0, scale_y: 1.0, opacity: 255 });
             this._overlay.visible = false;
@@ -1147,7 +1209,7 @@ export class MacOSControlCenter {
 
         if (this._animatingClose) return;
         this._animatingClose = true;
-        animateControlCenterClose(this._content, this._sharedGroup?.effects ?? [], () => {
+        this._fade(false, () => {
             this._animatingClose = false;
             if (!this._isOpen && isActorAlive(this._overlay)) {
                 this._overlay.visible = false;

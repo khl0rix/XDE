@@ -1,7 +1,11 @@
-// XDE Liquid Glass v6 — Colorless Seamless Spotlight Metaball Shader (WGSL)
+// XDE Liquid Glass v7 — Seamless Spotlight Metaball Shader (WGSL).
 //
-// 100% colorless transparent refractive glass with C2 smooth bevel refraction (zero crease),
-// directional TOP & BOTTOM razor-thin white inner + black outer hairlines, and zero hover brightening.
+// Upgraded to v7 optical parity:
+//   - 3-sampler pipeline (`blur_tex`, `sharp_tex`, `wide_tex`) with padded capture UV mapping
+//   - Steep curved-bevel refraction (`bevel_power` + `outer_lip`) across pill, bubbles & liquid necks
+//   - 7-tap continuous spectral prism dispersion (`exp(t * dispersion)`)
+//   - Wide-area ambient color bleed + Rec.709 vibrancy + luminance-adaptive readability tint
+//   - Backdrop-hue-tinted directional + diagonal specular rims & live metaball `erfc` Gaussian shadow
 
 struct SpotlightParams {
     width: f32,
@@ -11,6 +15,12 @@ struct SpotlightParams {
     region_h: f32,
     sharp_region_w: f32,
     sharp_region_h: f32,
+    wide_region_w: f32,
+    wide_region_h: f32,
+    sub_off_x: f32,
+    sub_off_y: f32,
+    sub_scale_x: f32,
+    sub_scale_y: f32,
     blur_mix: f32,
 
     // Main search pill rect (in physical px)
@@ -43,13 +53,31 @@ struct SpotlightParams {
     opacity_factor: f32,
     pointer_x: f32,
     pointer_active: f32,
+
+    // v7 optical & shadow uniforms
+    saturation_mul: f32,
+    bevel_power: f32,
+    outer_lip: f32,
+    wide_bleed: f32,
+    wide_dark_glow: f32,
+    rim_ease: f32,
+    rim_glow_len: f32,
+    tint: f32,
+    tint_max: f32,
+    shadow_alpha: f32,
+    shadow_blur: f32,
+    shadow_y: f32,
 };
 
 @group(0) @binding(0) var blur_tex: texture_2d<f32>;
 @group(0) @binding(1) var blur_samp: sampler;
 @group(0) @binding(2) var sharp_tex: texture_2d<f32>;
 @group(0) @binding(3) var sharp_samp: sampler;
-@group(0) @binding(4) var<uniform> u: SpotlightParams;
+@group(0) @binding(4) var wide_tex: texture_2d<f32>;
+@group(0) @binding(5) var wide_samp: sampler;
+@group(0) @binding(6) var<uniform> u: SpotlightParams;
+
+const INV_SQRT2: f32 = 0.70710678;
 
 fn luma709(rgb: vec3<f32>) -> f32 {
     return dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
@@ -57,6 +85,12 @@ fn luma709(rgb: vec3<f32>) -> f32 {
 
 fn ign_dither(px: vec2<f32>) -> f32 {
     return fract(52.9829189 * fract(dot(floor(px), vec2<f32>(0.06711056, 0.00583715)))) - 0.5;
+}
+
+fn erfc_approx(x: f32) -> f32 {
+    let x2 = x * x;
+    let t = exp(-x2 * (1.27324 + 0.147 * x2) / (1.0 + 0.147 * x2));
+    return 1.0 - sign(x) * sqrt(max(1.0 - t, 0.0));
 }
 
 fn sd_pill(p: vec2<f32>, c: vec2<f32>, half_sz: vec2<f32>) -> f32 {
@@ -91,37 +125,96 @@ fn scene_sdf(p: vec2<f32>) -> f32 {
     return d;
 }
 
+fn to_backdrop_uv(local_uv: vec2<f32>) -> vec2<f32> {
+    let sx = select(u.sub_scale_x, 1.0, u.sub_scale_x <= 0.0001);
+    let sy = select(u.sub_scale_y, 1.0, u.sub_scale_y <= 0.0001);
+    return vec2<f32>(u.sub_off_x, u.sub_off_y) + local_uv * vec2<f32>(sx, sy);
+}
+
+fn clamp_uv_region(uv: vec2<f32>, reg_w: f32, reg_h: f32) -> vec2<f32> {
+    let sx = select(u.sub_scale_x, 1.0, u.sub_scale_x <= 0.0001);
+    let sy = select(u.sub_scale_y, 1.0, u.sub_scale_y <= 0.0001);
+    let pad = vec2<f32>(
+        min(0.08, 0.75 * sx / max(u.width, 1.0)),
+        min(0.08, 0.75 * sy / max(u.height, 1.0)),
+    );
+    return clamp(uv, pad, vec2<f32>(1.0) - pad) * vec2<f32>(reg_w, reg_h);
+}
+
 fn unpremul(s: vec4<f32>) -> vec4<f32> {
     let rgb = select(vec3<f32>(0.0), s.rgb / max(s.a, 0.0001), s.a > 0.0001);
     return vec4<f32>(rgb, s.a);
 }
 
 fn sample_backdrop(uv: vec2<f32>, bm: f32) -> vec4<f32> {
-    let pad = vec2<f32>(1.2 / max(u.width, 1.0), 1.2 / max(u.height, 1.0));
-    let c = clamp(uv, pad, vec2<f32>(1.0) - pad);
+    let buv = to_backdrop_uv(uv);
     let m = clamp(bm, 0.0, 1.0);
     if (m >= 0.995) {
-        return unpremul(textureSample(blur_tex, blur_samp, c * vec2<f32>(u.region_w, u.region_h)));
+        return unpremul(textureSample(blur_tex, blur_samp, clamp_uv_region(buv, u.region_w, u.region_h)));
     }
-    let sharp = unpremul(textureSample(sharp_tex, sharp_samp, c * vec2<f32>(u.sharp_region_w, u.sharp_region_h)));
+    let sharp = unpremul(textureSample(sharp_tex, sharp_samp, clamp_uv_region(buv, u.sharp_region_w, u.sharp_region_h)));
     if (m <= 0.005) {
         return sharp;
     }
-    let blurred = unpremul(textureSample(blur_tex, blur_samp, c * vec2<f32>(u.region_w, u.region_h)));
+    let blurred = unpremul(textureSample(blur_tex, blur_samp, clamp_uv_region(buv, u.region_w, u.region_h)));
     return mix(sharp, blurred, m);
+}
+
+fn sample_wide(uv: vec2<f32>) -> vec4<f32> {
+    let buv = to_backdrop_uv(uv);
+    return unpremul(textureSample(wide_tex, wide_samp, clamp_uv_region(buv, u.wide_region_w, u.wide_region_h)));
+}
+
+fn sample_spectral_7tap(uv: vec2<f32>, disp_uv: vec2<f32>, disp_len_px: f32, dispersion: f32, base_blur: f32, scale: f32) -> vec3<f32> {
+    if (dispersion <= 0.001 || disp_len_px < 0.75 * scale) {
+        return sample_backdrop(uv + disp_uv, base_blur).rgb;
+    }
+    let spread_px = disp_len_px * dispersion;
+    let prism_blur = clamp(base_blur + smoothstep(1.2 * scale, 9.0 * scale, spread_px) * 0.24, 0.0, 1.0);
+    var sum_rgb = vec3<f32>(0.0);
+    var sum_w = vec3<f32>(0.0);
+    for (var i: i32 = 0; i < 7; i = i + 1) {
+        let t = -1.5 + 0.5 * f32(i);
+        let w = max(vec3<f32>(0.0), vec3<f32>(1.0) - abs(vec3<f32>(t) - vec3<f32>(-0.95, 0.0, 0.95)) / 1.25);
+        let s = sample_backdrop(uv + disp_uv * exp(t * dispersion), prism_blur);
+        sum_rgb += s.rgb * w;
+        sum_w += w;
+    }
+    return sum_rgb / max(sum_w, vec3<f32>(0.0001));
+}
+
+fn eval_metaball_shadow(px: vec2<f32>, scale: f32) -> f32 {
+    if (u.shadow_alpha <= 0.001) {
+        return 0.0;
+    }
+    let sh_blur = max(u.shadow_blur, 1.0);
+    let ds = scene_sdf(px - vec2<f32>(0.0, u.shadow_y));
+    let sh_main = u.shadow_alpha * 0.5 * erfc_approx(ds * (INV_SQRT2 / sh_blur));
+    let px_unit = mix(1.0, scale, 0.25);
+    let ds_c = scene_sdf(px - vec2<f32>(0.0, 0.75 * px_unit));
+    let sh_c = clamp(u.shadow_alpha * 0.92, 0.0, 0.30) * 0.5 * erfc_approx(ds_c * (INV_SQRT2 / max(1.15 * px_unit, 0.75)));
+    return clamp(1.0 - (1.0 - sh_main) * (1.0 - sh_c), 0.0, 0.85);
 }
 
 @fragment
 fn fs_main(@location(0) actor_uv: vec2<f32>) -> @location(0) vec4<f32> {
-    let _abi_keep = (u.pointer_x + u.pointer_active + u.ior + u.caustic_strength + u.carve_depth) * 0.0;
+    let _abi_keep = (u.pointer_x + u.pointer_active + u.ior + u.carve_depth) * 0.0;
     let size = vec2<f32>(max(u.width, 1.0), max(u.height, 1.0));
     let px = actor_uv * size;
     let scale = max(u.scale_factor, 1.0);
 
     let sd = scene_sdf(px);
-    let aa = max(1.0, scale * 0.75);
+    let aa = 1.05;
     let alpha = 1.0 - smoothstep(-aa * 0.5, aa * 0.5, sd);
+    let op = clamp(u.opacity_factor, 0.0, 1.0);
+
     if (alpha <= 0.001) {
+        if (u.shadow_alpha > 0.001) {
+            let sh = eval_metaball_shadow(px, scale) * op;
+            if (sh > 0.0005) {
+                return vec4<f32>(0.0, 0.0, 0.0, sh);
+            }
+        }
         return vec4<f32>(0.0);
     }
 
@@ -131,33 +224,53 @@ fn fs_main(@location(0) actor_uv: vec2<f32>) -> @location(0) vec4<f32> {
     let dir = normalize(vec2<f32>(gx, gy) + vec2<f32>(0.00001, 0.0));
 
     let dist_in = max(0.0, -sd);
-    let bezel_w = max(12.0 * scale, u.pill_hh * 0.96);
-    let s = clamp(1.0 - dist_in / bezel_w, 0.0, 1.0);
-    let s2 = s * s;
-    let s3 = s2 * s;
-    let smooth_c2 = s3 * (10.0 - 15.0 * s + 6.0 * s2);
-    let curve = mix(s2 * (3.0 - 2.0 * s), smooth_c2, 0.55);
+    let d_log = dist_in / scale;
+    let bezel_w = clamp(16.5 * scale, 10.0 * scale, max(u.pill_hh * 0.85, 10.0 * scale));
+    let t_edge = clamp(1.0 - dist_in / bezel_w, 0.0, 1.0);
+    let bevel_pow = clamp(u.bevel_power, 1.5, 4.0);
+    let reach_px = min(38.0 * scale, max(u.pill_hh * 1.15, 16.0 * scale)) * pow(t_edge, bevel_pow) * u.strength;
+    let lip_px = u.outer_lip * scale * (1.0 - smoothstep(0.0, 2.5 * scale, dist_in)) * u.strength;
 
-    let disp_px = -dir * curve * (bezel_w * 0.50) * u.strength;
+    let disp_px = dir * (lip_px - reach_px);
     let disp_uv = disp_px / size;
+    let disp_len = length(disp_px);
+    let grazing = pow(t_edge, 1.75);
+
     let eff_blur = clamp(u.blur_mix, 0.0, 1.0);
+    let rim_focus = smoothstep(0.16, 0.92, grazing) * 0.68;
+    let local_blur = eff_blur * (1.0 - rim_focus);
+    let dispersion = clamp(u.rgb_fringing, 0.0, 0.25) * (0.25 + 0.75 * smoothstep(0.04, 0.65, grazing));
 
-    let aber_uv = disp_uv * s3 * clamp(u.rgb_fringing, 0.0, 1.0) * 0.85;
-    let c_g = sample_backdrop(actor_uv + disp_uv, eff_blur);
-    let c_r = sample_backdrop(actor_uv + disp_uv + aber_uv, eff_blur);
-    let c_b = sample_backdrop(actor_uv + disp_uv - aber_uv, eff_blur);
-    var rgb = vec3<f32>(c_r.r, c_g.g, c_b.b);
+    let behind_rgb = sample_backdrop(actor_uv, 0.0).rgb;
+    var rgb = sample_spectral_7tap(actor_uv, disp_uv, disp_len, dispersion, local_blur, scale);
 
-    // 100% Colorless neutral optical lift (ZERO blue/grey paint wash)
-    let lum = luma709(rgb);
-    rgb = clamp((rgb - vec3<f32>(0.5)) * 0.90 + vec3<f32>(0.53), vec3<f32>(0.0), vec3<f32>(1.0));
-
-    // Keep white search text legible on light wallpapers. A negative mix
-    // requests a neutral solid fill without changing the uniform layout.
-    let peak = max(max(rgb.r, rgb.g), rgb.b);
-    let excess = max(peak - 0.24, 0.0);
-    rgb *= 1.0 - (excess - excess / (1.0 + 6.0 * excess)) / max(peak, 0.001);
-    if (u.blur_mix < 0.0) { rgb = vec3<f32>(0.16, 0.16, 0.17); }
+    if (u.blur_mix < 0.0) {
+        rgb = vec3<f32>(0.16, 0.16, 0.17);
+    } else {
+        // Wide ambient chroma bleed (difference-only so uniform backgrounds never overdrive)
+        if (u.wide_bleed > 0.001 || u.wide_dark_glow > 0.001) {
+            let ws = sample_wide(actor_uv);
+            let wl = luma709(ws.rgb);
+            let ll = luma709(rgb);
+            let wh = ws.rgb - vec3<f32>(wl);
+            let lh = rgb - vec3<f32>(ll);
+            rgb = clamp(rgb + (wh - lh) * u.wide_bleed, vec3<f32>(0.0), vec3<f32>(1.0));
+            if (u.wide_dark_glow > 0.001) {
+                let dw = pow(max(1.0 - ll, 0.0), 6.0) * smoothstep(0.06, 0.35, wl);
+                rgb = clamp(rgb + wh * (u.wide_dark_glow * dw), vec3<f32>(0.0), vec3<f32>(1.0));
+            }
+        }
+        // Chroma-safe optical vibrance & smooth luminance-adaptive readability tint
+        let lum_pre = luma709(rgb);
+        let max_c = max(rgb.r, max(rgb.g, rgb.b));
+        let min_c = min(rgb.r, min(rgb.g, rgb.b));
+        let chroma = max_c - min_c;
+        let eff_sat = 1.0 + (max(u.saturation_mul, 1.0) - 1.0) * (0.28 + 0.72 * clamp(1.0 - chroma * 1.35, 0.0, 1.0));
+        rgb = clamp(mix(vec3<f32>(lum_pre), rgb, eff_sat), vec3<f32>(0.0), vec3<f32>(1.0));
+        let against = smoothstep(0.30, 0.90, luma709(rgb));
+        let eff_tint = mix(u.tint, max(u.tint, u.tint_max), against);
+        rgb = mix(rgb, vec3<f32>(0.13, 0.14, 0.16), clamp(eff_tint, 0.0, 1.0));
+    }
 
     var active_hit: f32 = 0.0;
     if (u.active_idx >= -0.2) {
@@ -167,29 +280,65 @@ fn fs_main(@location(0) actor_uv: vec2<f32>) -> @location(0) vec4<f32> {
         if (abs(u.active_idx - 3.0) < 0.25 && sd_circle(px, vec2<f32>(u.bubble_d_x, u.pill_cy), u.bubble_d_r) < 1.0) { active_hit = 1.0; }
     }
     if (active_hit > 0.5) {
-        rgb = mix(rgb, vec3<f32>(0.08, 0.40, 0.84), 0.84);
+        rgb = mix(rgb, vec3<f32>(0.08, 0.42, 0.88), 0.84);
     }
 
-    // Directional TOP & BOTTOM razor-thin white inner rim strictly inside TOP & BOTTOM 1px dark outer edge
-    let vert_taper = smoothstep(0.18, 0.88, abs(dir.y));
-    let top_bias = select(0.68, 1.0, dir.y < 0.0);
-    let rim_d = max(0.0, dist_in - 0.85 * scale);
-    let ring_w = 1.30 * scale * mix(0.45, 1.0, vert_taper);
-    let ring_aa = max(0.85, scale * 0.72);
-    let ring = clamp(rim_d / ring_aa + 0.5, 0.0, 1.0)
-        * clamp((ring_w - rim_d) / ring_aa + 0.5, 0.0, 1.0)
-        * (1.0 - clamp(rim_d / max(ring_w, 0.01), 0.0, 1.0) * 0.86);
-    let spec = ring * mix(0.36, 1.0, vert_taper) * top_bias * u.specular_strength;
-    rgb = vec3<f32>(1.0) - (vec3<f32>(1.0) - clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0))) * (1.0 - clamp(spec, 0.0, 0.90));
+    // Caustic glow along lower curved wall
+    let face = luma709(rgb);
+    if (u.caustic_strength > 0.001 && u.blur_mix >= 0.0) {
+        let c_band = (dist_in - 3.0 * scale) / max(2.2 * scale, 1.0);
+        let c_light = exp(-c_band * c_band) * smoothstep(-0.25, 1.0, dir.y);
+        rgb += (vec3<f32>(1.0) - rgb) * (u.caustic_strength * c_light * (0.20 + 0.80 * face));
+    }
 
+    // Authentic macOS 27 physical-pixel-anchored dual-layer crystal rim
+    let px_unit = mix(1.0, scale, 0.25);
+    let d_edge = dist_in / px_unit;
+    if (u.specular_strength > 0.001) {
+        let ny2 = dir.y * dir.y;
+        let corner_gate = smoothstep(0.18, 0.72, abs(dir.y));
+        let diag_tl = pow(max(dot(dir, vec2<f32>(-0.62, -0.78)), 0.0), 4.5) * corner_gate;
+        let diag_br = pow(max(dot(dir, vec2<f32>(0.62, 0.78)), 0.0), 4.5) * corner_gate * 0.92;
+        let facing = clamp(0.02 + max(ny2 * 0.94, max(diag_tl, diag_br) * 1.02), 0.0, 1.08);
+        let top_bias = mix(0.92, 1.0, smoothstep(-0.65, 0.65, -dir.y));
+
+        let rim_d = d_edge - 0.72;
+        let core_w = mix(0.95, 1.32, clamp(facing, 0.0, 1.0));
+        let core_cov = smoothstep(-0.34, 0.42, rim_d) * (1.0 - smoothstep(core_w * 0.46, core_w + 0.44, rim_d));
+        let bevel_glow = smoothstep(-0.22, 0.55, rim_d) * 0.14 * exp(-max(d_log - 0.6, 0.0) / max(u.rim_glow_len, 0.6));
+
+        let rim_hue = clamp(rgb / max(face, 0.05), vec3<f32>(0.0), vec3<f32>(1.55));
+        let rim_light = mix(vec3<f32>(1.0), rim_hue, 0.24);
+        let ease_line = mix(0.94, max(0.42, 1.0 - 0.60 * u.rim_ease), smoothstep(0.36, 0.92, face));
+        let ease_glow = max(0.24, 1.0 - 0.62 * face);
+
+        let spec = clamp(
+            (core_cov * 0.50 * facing * ease_line + bevel_glow * (0.08 + 0.92 * max(ny2, max(diag_tl, diag_br))) * ease_glow)
+                * top_bias * u.specular_strength * alpha,
+            0.0,
+            0.72,
+        );
+        rgb = clamp(
+            vec3<f32>(1.0) - (vec3<f32>(1.0) - rgb) * (vec3<f32>(1.0) - rim_light * spec),
+            vec3<f32>(0.0),
+            vec3<f32>(1.0),
+        );
+    }
+
+    // Physical ~1px outermost hairline: crisp dark on dark/midtone, delicate silver-grey on white
     if (u.edge_shadow > 0.001) {
-        let od = 1.0 - smoothstep(0.55 * scale, 1.15 * scale, dist_in);
-        let dark_boost = mix(1.0, 1.45, smoothstep(0.45, 0.90, lum));
-        let dark_dir_w = mix(0.68, 1.0, vert_taper);
-        rgb *= 1.0 - clamp(u.edge_shadow * dark_boost * dark_dir_w, 0.0, 0.85) * od;
+        let od = 1.0 - smoothstep(0.30, 1.18, d_edge);
+        let bright_bg = smoothstep(0.42, 0.90, max(luma709(behind_rgb), face));
+        let dark_amt = mix(1.05, 0.36, bright_bg) * u.edge_shadow * od;
+        rgb *= 1.0 - clamp(dark_amt, 0.0, 0.45);
     }
 
-    rgb = clamp(rgb + vec3<f32>(ign_dither(px) * (1.5 / 255.0) + _abi_keep), vec3<f32>(0.0), vec3<f32>(1.0));
-    let final_a = alpha * clamp(u.opacity_factor, 0.0, 1.0);
+    rgb = clamp(rgb + vec3<f32>(ign_dither(px) * (1.2 / 255.0) + _abi_keep), vec3<f32>(0.0), vec3<f32>(1.0));
+    let final_a = alpha * op;
+    if (u.shadow_alpha > 0.001 && final_a < 0.999) {
+        let sh = eval_metaball_shadow(px, scale);
+        let sh_a = sh * (1.0 - final_a) * op;
+        return vec4<f32>(rgb * final_a, final_a + sh_a);
+    }
     return vec4<f32>(rgb * final_a, final_a);
 }

@@ -35,6 +35,7 @@ typedef struct {
     int cap_w;
     int cap_h;
     int active_passes;
+    int active_wide_passes;
     float active_blend;
 
     /* Previous capture identity & rect to guarantee zero stale/corrupt VRAM reuse */
@@ -121,6 +122,7 @@ xde_pyramid_release (XdeKawasePyramid *pyr)
     pyr->cap_w = 0;
     pyr->cap_h = 0;
     pyr->active_passes = -1;
+    pyr->active_wide_passes = -1;
     xde_pyramid_invalidate (pyr);
 }
 
@@ -165,7 +167,7 @@ xde_fbo_alloc (CoglContext *ctx, XdeFboTarget *rt, int w, int h)
 }
 
 static inline CoglPipeline *
-xde_make_pipe (CoglContext *ctx, CoglTexture *t0, CoglTexture *t1, XdeShaderId sid, gboolean disable_blend)
+xde_make_pipe3 (CoglContext *ctx, CoglTexture *t0, CoglTexture *t1, CoglTexture *t2, XdeShaderId sid, gboolean disable_blend)
 {
     CoglPipeline *pipe = cogl_pipeline_new (ctx);
     cogl_pipeline_set_layer_texture (pipe, 0, t0);
@@ -176,10 +178,21 @@ xde_make_pipe (CoglContext *ctx, CoglTexture *t0, CoglTexture *t1, XdeShaderId s
         cogl_pipeline_set_layer_filters (pipe, 1, COGL_PIPELINE_FILTER_LINEAR, COGL_PIPELINE_FILTER_LINEAR);
         cogl_pipeline_set_layer_wrap_mode (pipe, 1, COGL_PIPELINE_WRAP_MODE_CLAMP_TO_EDGE);
     }
+    if (t2) {
+        cogl_pipeline_set_layer_texture (pipe, 2, t2);
+        cogl_pipeline_set_layer_filters (pipe, 2, COGL_PIPELINE_FILTER_LINEAR, COGL_PIPELINE_FILTER_LINEAR);
+        cogl_pipeline_set_layer_wrap_mode (pipe, 2, COGL_PIPELINE_WRAP_MODE_CLAMP_TO_EDGE);
+    }
     if (disable_blend)
         cogl_pipeline_set_blend (pipe, "RGBA = ADD(SRC_COLOR, 0)", NULL);
     cogl_pipeline_add_snippet (pipe, xde_shared_snippet (sid));
     return pipe;
+}
+
+static inline CoglPipeline *
+xde_make_pipe (CoglContext *ctx, CoglTexture *t0, CoglTexture *t1, XdeShaderId sid, gboolean disable_blend)
+{
+    return xde_make_pipe3 (ctx, t0, t1, NULL, sid, disable_blend);
 }
 
 /**
@@ -258,6 +271,78 @@ xde_compute_blit_geometry (CoglFramebuffer *source_fb,
     return TRUE;
 }
 
+/**
+ * Expands the actor's blit rectangle by `pad_px` on all 4 sides (clamped strictly
+ * inside `[0, fb_w] x [0, fb_h]` so zero black borders ever enter Kawase blur or
+ * outer-lip refraction) and returns the exact sub-rect UV mapping for the actor.
+ */
+static inline gboolean
+xde_compute_blit_geometry_padded (CoglFramebuffer *source_fb,
+                                  float            bw,
+                                  float            bh,
+                                  int              pad_px,
+                                  XdeBlitGeometry *out,
+                                  float           *out_sub_ox,
+                                  float           *out_sub_oy,
+                                  float           *out_sub_sx,
+                                  float           *out_sub_sy,
+                                  int             *out_pad_x,
+                                  int             *out_pad_y)
+{
+    XdeBlitGeometry orig;
+    if (!xde_compute_blit_geometry (source_fb, bw, bh, &orig))
+        return FALSE;
+
+    if (pad_px <= 0) {
+        *out = orig;
+        if (out_sub_ox) *out_sub_ox = 0.0f;
+        if (out_sub_oy) *out_sub_oy = 0.0f;
+        if (out_sub_sx) *out_sub_sx = 1.0f;
+        if (out_sub_sy) *out_sub_sy = 1.0f;
+        if (out_pad_x) *out_pad_x = 0;
+        if (out_pad_y) *out_pad_y = 0;
+        return TRUE;
+    }
+
+    int fb_w = cogl_framebuffer_get_width (source_fb);
+    int fb_h = cogl_framebuffer_get_height (source_fb);
+    int ext_x0 = CLAMP (orig.raw_x - pad_px, 0, fb_w);
+    int ext_y0 = CLAMP (orig.raw_y - pad_px, 0, fb_h);
+    int ext_x1 = CLAMP (orig.raw_x + orig.phys_w + pad_px, 0, fb_w);
+    int ext_y1 = CLAMP (orig.raw_y + orig.phys_h + pad_px, 0, fb_h);
+    int cap_w = ext_x1 - ext_x0;
+    int cap_h = ext_y1 - ext_y0;
+    if (cap_w <= 0 || cap_h <= 0)
+        return FALSE;
+
+    out->raw_x = ext_x0;
+    out->raw_y = ext_y0;
+    out->src_x = ext_x0;
+    out->src_y = ext_y0;
+    out->dst_x = 0;
+    out->dst_y = 0;
+    out->copy_w = cap_w;
+    out->copy_h = cap_h;
+    out->phys_w = cap_w;
+    out->phys_h = cap_h;
+
+    if (out_sub_ox) *out_sub_ox = (float) (orig.raw_x - ext_x0) / (float) cap_w;
+    if (out_sub_oy) *out_sub_oy = (float) (orig.raw_y - ext_y0) / (float) cap_h;
+    if (out_sub_sx) *out_sub_sx = (float) orig.phys_w / (float) cap_w;
+    if (out_sub_sy) *out_sub_sy = (float) orig.phys_h / (float) cap_h;
+    if (out_pad_x) *out_pad_x = orig.raw_x - ext_x0;
+    if (out_pad_y) *out_pad_y = orig.raw_y - ext_y0;
+    return TRUE;
+}
+
+static inline int
+xde_compute_wide_passes (int phys_w, int phys_h, int blur_passes)
+{
+    int min_dim = MIN (phys_w, phys_h);
+    int target = min_dim >= 96 ? 4 : (min_dim >= 32 ? 3 : 2);
+    return CLAMP (MAX (blur_passes, target), 0, XDE_KAWASE_MAX_PASSES);
+}
+
 static inline gboolean
 xde_pyramid_ensure (XdeKawasePyramid *pyr,
                     CoglContext      *ctx,
@@ -266,6 +351,7 @@ xde_pyramid_ensure (XdeKawasePyramid *pyr,
                     int               passes)
 {
     passes = CLAMP (passes, 0, XDE_KAWASE_MAX_PASSES);
+    int wide_passes = xde_compute_wide_passes (phys_w, phys_h, passes);
     int want_w = xde_fbo_aligned_capacity (phys_w, pyr->cap_w);
     int want_h = xde_fbo_aligned_capacity (phys_h, pyr->cap_h);
 
@@ -278,7 +364,7 @@ xde_pyramid_ensure (XdeKawasePyramid *pyr,
             return FALSE;
     }
 
-    for (int lvl = 1; lvl <= passes; lvl++) {
+    for (int lvl = 1; lvl <= wide_passes; lvl++) {
         int lw = xde_kawase_level_size (want_w, lvl);
         int lh = xde_kawase_level_size (want_h, lvl);
         if (!pyr->down[lvl].texture) {
@@ -295,7 +381,7 @@ xde_pyramid_ensure (XdeKawasePyramid *pyr,
         }
     }
 
-    for (int lvl = 0; lvl <= passes; lvl++) {
+    for (int lvl = 0; lvl <= wide_passes; lvl++) {
         int uw = xde_kawase_level_size (phys_w, lvl);
         int uh = xde_kawase_level_size (phys_h, lvl);
         pyr->down[lvl].used_w = MIN (uw, pyr->down[lvl].width);
@@ -327,6 +413,7 @@ xde_pyramid_capture_and_blur (XdeKawasePyramid      *pyr,
                               float                  blend)
 {
     passes = CLAMP (passes, 0, XDE_KAWASE_MAX_PASSES);
+    int wide_passes = xde_compute_wide_passes (geom->phys_w, geom->phys_h, passes);
 
     ClutterStageView *view = clutter_paint_context_get_stage_view (paint_context);
     int fb_w = cogl_framebuffer_get_width (source_fb);
@@ -399,7 +486,10 @@ xde_pyramid_capture_and_blur (XdeKawasePyramid      *pyr,
         /* Valid partial update ONLY if all intersecting blits succeeded (or clip was strictly outside) */
         /* No intersection means that the backing pixels are unchanged. Never
          * copy the composited overlay back into the refraction source. */
-        if (all_ok && n > 0 && blits == 0)
+        if (all_ok && n > 0 && blits == 0 &&
+            pyr->active_passes == passes &&
+            pyr->active_wide_passes == wide_passes &&
+            fabsf (pyr->active_blend - blend) <= 1e-4f)
             return TRUE;
         if (all_ok && blits > 0)
             partial_ok = TRUE;
@@ -448,18 +538,19 @@ xde_pyramid_capture_and_blur (XdeKawasePyramid      *pyr,
     pyr->last_copy_w = geom->copy_w;
     pyr->last_copy_h = geom->copy_h;
 
-    if (pyr->active_passes != passes || fabsf (pyr->active_blend - blend) > 1e-4f) {
+    if (pyr->active_passes != passes || pyr->active_wide_passes != wide_passes || fabsf (pyr->active_blend - blend) > 1e-4f) {
         for (int lvl = passes - 1; lvl >= 1; lvl--) {
             XdeFboTarget *src = (lvl == passes - 1) ? &pyr->down[lvl + 1] : &pyr->up[lvl + 1];
             cogl_pipeline_set_layer_texture (pyr->up_pipe[lvl], 0, src->texture);
             cogl_pipeline_set_layer_texture (pyr->up_pipe[lvl], 1, pyr->down[lvl].texture);
         }
         pyr->active_passes = passes;
+        pyr->active_wide_passes = wide_passes;
         pyr->active_blend = blend;
     }
 
-    /* Pure offscreen Kawase downsample pyramid */
-    for (int lvl = 1; lvl <= passes; lvl++) {
+    /* Pure offscreen Kawase downsample pyramid (extended to wide_passes for ambient color bleed) */
+    for (int lvl = 1; lvl <= wide_passes; lvl++) {
         XdeFboTarget *src = &pyr->down[lvl - 1];
         XdeFboTarget *dst = &pyr->down[lvl];
         CoglPipeline *p = pyr->down_pipe[lvl];
@@ -532,4 +623,13 @@ xde_pyramid_blurred_target (XdeKawasePyramid *pyr)
     if (pyr->active_passes == 1 && pyr->down[1].texture)
         return &pyr->down[1];
     return &pyr->down[0];
+}
+
+static inline XdeFboTarget *
+xde_pyramid_wide_target (XdeKawasePyramid *pyr)
+{
+    int wp = CLAMP (pyr->active_wide_passes, 0, XDE_KAWASE_MAX_PASSES);
+    while (wp > 0 && !pyr->down[wp].texture)
+        wp--;
+    return &pyr->down[wp];
 }

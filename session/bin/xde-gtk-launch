@@ -15,14 +15,15 @@ if [ "$#" -lt 1 ]; then
 fi
 
 export DCONF_PROFILE="xde"
+export XDE_GTK_WRAPPED=1
 
 # Bubblewrap sets no_new_privs for all descendants, including terminal shells.
 case "${1##*/}" in
   ptyxis) exec "$@" ;;
 esac
 
-XDE_GTK3="/usr/local/share/xde/config/gtk-3.0/gtk.css"
-XDE_GTK4="/usr/local/share/xde/config/gtk-4.0/gtk.css"
+XDE_GTK3="${XDE_GTK_CONFIG_DIR:-/usr/local/share/xde/config}/gtk-3.0/gtk.css"
+XDE_GTK4="${XDE_GTK_CONFIG_DIR:-/usr/local/share/xde/config}/gtk-4.0/gtk.css"
 
 appearance=$(gsettings get org.xde.desktop appearance-mode 2>/dev/null || echo "'system'")
 if [[ $appearance == "'system'" ]]; then

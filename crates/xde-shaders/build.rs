@@ -10,39 +10,39 @@ use naga::valid::{Capabilities, ValidationFlags, Validator};
 struct ShaderSpec {
     name: &'static str,
     file: &'static str,
-    second_sampler: bool,
+    sampler_count: usize,
 }
 
 const SHADERS: &[ShaderSpec] = &[
     ShaderSpec {
         name: "KAWASE_DOWN",
         file: "wgsl/kawase_down.wgsl",
-        second_sampler: false,
+        sampler_count: 1,
     },
     ShaderSpec {
         name: "KAWASE_UP",
         file: "wgsl/kawase_up.wgsl",
-        second_sampler: true,
+        sampler_count: 2,
     },
     ShaderSpec {
         name: "LIQUID_GLASS_FUSED",
         file: "wgsl/liquid_glass_fused.wgsl",
-        second_sampler: true,
+        sampler_count: 3,
     },
     ShaderSpec {
         name: "ROUNDED_WINDOW",
         file: "wgsl/rounded_window.wgsl",
-        second_sampler: false,
+        sampler_count: 1,
     },
     ShaderSpec {
         name: "SPOTLIGHT_LIQUID",
         file: "wgsl/spotlight_liquid.wgsl",
-        second_sampler: true,
+        sampler_count: 3,
     },
     ShaderSpec {
         name: "WINDOW_SHADOW",
         file: "wgsl/window_shadow.wgsl",
-        second_sampler: false,
+        sampler_count: 0,
     },
 ];
 
@@ -52,11 +52,10 @@ const SHADERS: &[ShaderSpec] = &[
 /// - Wraps `void main()` into `vec4 xde_fs_eval(vec2 xde_uv)` so early `return;` statements
 ///   never bypass Cogl's trailing fragment epilogue.
 /// - Emits a single-line Cogl body: `cogl_color_out = xde_fs_eval(cogl_tex_coord_in[0].xy);`.
-fn adapt_glsl_for_cogl(raw_glsl: &str, has_second_sampler: bool) -> (String, String) {
+fn adapt_glsl_for_cogl(raw_glsl: &str, sampler_count: usize) -> (String, String) {
     let mut param_struct_name = String::new();
     let mut ubo_var_name = String::new();
-    let mut sampler0_name = String::new();
-    let mut sampler1_name = String::new();
+    let mut sampler_names: Vec<String> = Vec::new();
     let mut uv_var_name = String::new();
     let mut out_var_name = String::new();
     let mut param_fields: Vec<(String, String)> = Vec::new();
@@ -65,7 +64,7 @@ fn adapt_glsl_for_cogl(raw_glsl: &str, has_second_sampler: bool) -> (String, Str
     for line in raw_glsl.lines() {
         let t = line.trim();
         if t.contains("uniform ") && t.contains("_block_") && t.contains('{') && t.contains('}') {
-            // e.g. `layout(std140) uniform GlassParams_block_0Fragment { GlassParams _group_0_binding_2_fs; };`
+            // e.g. `layout(std140) uniform GlassParams_block_0Fragment { GlassParams _group_0_binding_6_fs; };`
             if let (Some(lb), Some(rb)) = (t.find('{'), t.rfind('}')) {
                 let inner = t[lb + 1..rb].trim().trim_end_matches(';').trim();
                 let parts: Vec<&str> = inner.split_whitespace().collect();
@@ -76,10 +75,8 @@ fn adapt_glsl_for_cogl(raw_glsl: &str, has_second_sampler: bool) -> (String, Str
             }
         } else if t.starts_with("uniform ") && t.contains("sampler2D ") {
             if let Some(name) = t.trim_end_matches(';').split_whitespace().last() {
-                if sampler0_name.is_empty() {
-                    sampler0_name = name.to_string();
-                } else if has_second_sampler && sampler1_name.is_empty() {
-                    sampler1_name = name.to_string();
+                if sampler_names.len() < sampler_count {
+                    sampler_names.push(name.to_string());
                 }
             }
         } else if t.contains(" in ") && t.ends_with(';') && uv_var_name.is_empty() {
@@ -172,15 +169,37 @@ fn adapt_glsl_for_cogl(raw_glsl: &str, has_second_sampler: bool) -> (String, Str
     wrapped_eval.push_str("    return xde_out;\n}\n");
     final_decls.push_str(&wrapped_eval);
 
-    // Mechanically rewrite UBO prefix, samplers, texture() -> texture2D(), and input UV
+    // Mechanically rewrite UBO prefix, samplers (sorted by WGSL binding index when present),
+    // texture() -> texture2D(), and input UV.
     if !ubo_var_name.is_empty() {
         final_decls = final_decls.replace(&format!("{ubo_var_name}."), "");
     }
-    if !sampler0_name.is_empty() {
-        final_decls = final_decls.replace(&sampler0_name, "cogl_sampler0");
-    }
-    if has_second_sampler && !sampler1_name.is_empty() {
-        final_decls = final_decls.replace(&sampler1_name, "cogl_sampler1");
+    let mut ordered_samplers: Vec<(usize, String)> = sampler_names
+        .into_iter()
+        .enumerate()
+        .map(|(idx, name)| {
+            let key = if name.contains("binding_0") {
+                0
+            } else if name.contains("binding_2") {
+                1
+            } else if name.contains("binding_4") {
+                2
+            } else {
+                idx
+            };
+            (key, name)
+        })
+        .collect();
+    ordered_samplers.sort_by_key(|(k, _)| *k);
+    // Replace longest identifier first to avoid substring collisions.
+    let mut replacements: Vec<(String, String)> = ordered_samplers
+        .into_iter()
+        .enumerate()
+        .map(|(slot, (_, name))| (name, format!("cogl_sampler{slot}")))
+        .collect();
+    replacements.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+    for (orig, target) in replacements {
+        final_decls = final_decls.replace(&orig, &target);
     }
     final_decls = final_decls.replace("texture(", "texture2D(");
     if !uv_var_name.is_empty() {
@@ -247,7 +266,7 @@ fn main() {
             .write()
             .unwrap_or_else(|e| panic!("GLSL write failed in {}: {:?}", spec.file, e));
 
-        let (cogl_decls, cogl_body) = adapt_glsl_for_cogl(&raw_glsl, spec.second_sampler);
+        let (cogl_decls, cogl_body) = adapt_glsl_for_cogl(&raw_glsl, spec.sampler_count);
 
         generated_rs.push_str(&format!(
             "pub const {}_GLSL_RAW: &str = {:?};\n",

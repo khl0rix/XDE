@@ -40,14 +40,14 @@ export type WindowMode =
     | 'fullscreen'
     | 'split';
 
-/** Animation durations (ms), macOS-like magnitudes. */
+/** Animation durations (ms), calibrated to real macOS 60fps capture. */
 export const WINDOW_ANIM_MS = {
-    fullscreen: 500,
-    unfullscreen: 460,
-    fill: 320,
-    unfill: 300,
-    tile: 300,
-    restore: 300,
+    fullscreen: 330,
+    unfullscreen: 360,
+    fill: 280,
+    unfill: 260,
+    tile: 260,
+    restore: 260,
 } as const;
 
 /** Drag-to-edge detection thresholds (logical px). */

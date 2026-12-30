@@ -6,6 +6,7 @@ set -euo pipefail
 
 export DCONF_PROFILE="xde"
 export XDE_SESSION="1"
+export PATH="/usr/local/share/xde/bin:$PATH"
 mkdir -p "${XDG_CACHE_HOME:-$HOME/.cache}/xde/app-icons"
 export XDG_DATA_DIRS="/usr/local/share/xde:${XDG_DATA_DIRS:-/usr/share/ubuntu:/usr/share/gnome:/usr/local/share:/usr/share:/var/lib/snapd/desktop}"
 export GI_TYPELIB_PATH="/usr/local/lib/xde/girepository-1.0:/usr/lib/x86_64-linux-gnu/girepository-1.0"

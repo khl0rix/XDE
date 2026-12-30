@@ -16,8 +16,8 @@ import { isActorAlive, trackActor } from '../core/actorSafe.js';
 import { GlassManager } from './glassManager.js';
 import { MacOSSpacesBar, SPACES_BAR_COLLAPSED_H, SPACES_BAR_EXPANDED_H } from '../ui/spacesBar.js';
 
-const TARGET_SLOW_DOWN_FACTOR = 0.82;
-const OVERVIEW_WALLPAPER_BLUR_RADIUS = 18;
+const TARGET_SLOW_DOWN_FACTOR = 0.72;
+const OVERVIEW_WALLPAPER_BLUR_RADIUS = 0;
 const DOCK_RESERVE_BOTTOM = 110;
 
 interface MonitorStaticBackdrop {

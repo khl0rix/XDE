@@ -72,7 +72,8 @@ fn rounded_box_shadow(r_min: vec2<f32>, r_max: vec2<f32>, pt: vec2<f32>, sigma: 
 fn continuous_inner_sdf(pos: vec2<f32>, b_min: vec2<f32>, b_max: vec2<f32>, radius: f32, exp_n: f32) -> f32 {
     let half_size = max((b_max - b_min) * 0.5, vec2<f32>(0.5));
     let center = (b_min + b_max) * 0.5;
-    let r = clamp(radius, 0.0, min(half_size.x, half_size.y));
+    let continuous_mul = select(1.0, 1.44, exp_n > 2.05);
+    let r = clamp(radius * continuous_mul, 0.0, min(half_size.x, half_size.y));
     let p = abs(pos - center) - half_size + vec2<f32>(r);
     let m = max(p, vec2<f32>(0.0));
     if (r <= 0.001 || exp_n <= 2.05) {

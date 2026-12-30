@@ -6,6 +6,7 @@ struct _XdeSpotlightEffect {
 
     XdeGlassMaterialConfig mat;
     int clarity;
+    float tint_amount;
     float scale_factor;
     float blur_mix;
     float opacity_factor;
@@ -25,6 +26,69 @@ struct _XdeSpotlightEffect {
 };
 
 G_DEFINE_FINAL_TYPE (XdeSpotlightEffect, xde_spotlight_effect, CLUTTER_TYPE_EFFECT)
+
+static float
+compute_spotlight_shadow_pad (const XdeSpotlightEffect *self)
+{
+    if (self->mat.shadow_alpha <= 0.001f || self->opacity_factor <= 0.001f)
+        return 0.0f;
+    return ceilf (self->mat.shadow_blur * 2.4f + fabsf (self->mat.shadow_y) + 6.0f);
+}
+
+static gboolean
+xde_spotlight_effect_modify_paint_volume (ClutterEffect      *effect,
+                                          ClutterPaintVolume *volume)
+{
+    XdeSpotlightEffect *self = XDE_SPOTLIGHT_EFFECT (effect);
+    float p = compute_spotlight_shadow_pad (self);
+    if (p <= 0.5f)
+        return TRUE;
+
+    graphene_point3d_t origin;
+    clutter_paint_volume_get_origin (volume, &origin);
+    float w = clutter_paint_volume_get_width (volume);
+    float h = clutter_paint_volume_get_height (volume);
+
+    origin.x -= p;
+    origin.y -= p;
+    clutter_paint_volume_set_origin (volume, &origin);
+    clutter_paint_volume_set_width (volume, w + 2.0f * p);
+    clutter_paint_volume_set_height (volume, h + 2.0f * p);
+    return TRUE;
+}
+
+static void
+spotlight_refresh_material (XdeSpotlightEffect *self)
+{
+    self->mat = xde_material_get_preset_with_clarity (
+        XDE_MATERIAL_CAPSULE_LIQUID_GLASS, (XdeGlassClarityMode) MIN (self->clarity, 2));
+    if (self->tint_amount >= 0.0f) {
+        XdeGlassMaterialConfig base = xde_material_get_preset_with_clarity (
+            XDE_MATERIAL_CAPSULE_LIQUID_GLASS, XDE_CLARITY_BALANCED_CLEAR);
+        float a = self->tint_amount;
+        float dark_tint, max_mult, blur_mult, refr_mult, disp_mult;
+        if (a <= 0.35f) {
+            float t = a / 0.35f;
+            dark_tint = t * 0.22f;
+            max_mult = 0.52f + (1.0f - 0.52f) * t;
+            blur_mult = 0.45f + (1.0f - 0.45f) * t;
+            refr_mult = 1.22f + (1.0f - 1.22f) * t;
+            disp_mult = 1.35f + (1.0f - 1.35f) * t;
+        } else {
+            float t = (a - 0.35f) / 0.65f;
+            dark_tint = 0.22f + (0.48f - 0.22f) * t;
+            max_mult = 1.0f + (1.68f - 1.0f) * t;
+            blur_mult = 1.0f + (1.85f - 1.0f) * t;
+            refr_mult = 1.0f + (0.52f - 1.0f) * t;
+            disp_mult = 1.0f + (0.52f - 1.0f) * t;
+        }
+        self->mat.tint = dark_tint;
+        self->mat.tint_max = CLAMP (base.tint_max * max_mult, dark_tint, 0.80f);
+        self->mat.blur_radius = CLAMP (base.blur_radius * blur_mult, 1.2f, 64.0f);
+        self->mat.strength = base.strength * refr_mult;
+        self->mat.rgb_fringing = base.rgb_fringing * disp_mult;
+    }
+}
 
 static void
 xde_spotlight_effect_paint_node (ClutterEffect           *effect,
@@ -46,23 +110,28 @@ xde_spotlight_effect_paint_node (ClutterEffect           *effect,
     CoglContext *ctx = source_fb ? cogl_framebuffer_get_context (source_fb) : self->pipe_ctx;
 
     if (source_fb && ctx && bw > 1.0f && bh > 1.0f && self->opacity_factor > 0.001f) {
+        float rscale = clutter_actor_get_resource_scale (actor);
+        float phys_scale = MAX (MAX (1.0f, self->scale_factor), MAX (1.0f, rscale));
+        int pad_px = (int) roundf (16.0f * phys_scale);
         XdeBlitGeometry geom;
-        if (xde_compute_blit_geometry (source_fb, bw, bh, &geom)) {
-            float rscale = clutter_actor_get_resource_scale (actor);
-            if (rscale <= 0.0f) rscale = 1.0f;
-            XdeKawaseConfig kcfg = xde_kawase_compute (self->mat.blur_radius * self->scale_factor * rscale);
+        float sub_ox = 0.0f, sub_oy = 0.0f, sub_sx = 1.0f, sub_sy = 1.0f;
+        if (xde_compute_blit_geometry_padded (source_fb, bw, bh, pad_px, &geom,
+                                              &sub_ox, &sub_oy, &sub_sx, &sub_sy, NULL, NULL)) {
+            XdeKawaseConfig kcfg = xde_kawase_compute (self->mat.blur_radius * phys_scale);
             if (xde_pyramid_ensure (&self->pyr, ctx, geom.phys_w, geom.phys_h, kcfg.passes) &&
                 xde_pyramid_capture_and_blur (&self->pyr, source_fb, paint_context,
                                               &geom, kcfg.passes, kcfg.blend)) {
                 XdeFboTarget *blur_rt = xde_pyramid_blurred_target (&self->pyr);
+                XdeFboTarget *wide_rt = xde_pyramid_wide_target (&self->pyr);
                 if (!self->output_pipe || self->pipe_ctx != ctx) {
                     g_clear_object (&self->output_pipe);
                     self->pipe_ctx = ctx;
-                    self->output_pipe = xde_make_pipe (ctx, blur_rt->texture, self->pyr.down[0].texture,
-                                                       XDE_SHADER_SPOTLIGHT_LIQUID, FALSE);
+                    self->output_pipe = xde_make_pipe3 (ctx, blur_rt->texture, self->pyr.down[0].texture, wide_rt->texture,
+                                                        XDE_SHADER_SPOTLIGHT_LIQUID, FALSE);
                 } else {
                     cogl_pipeline_set_layer_texture (self->output_pipe, 0, blur_rt->texture);
                     cogl_pipeline_set_layer_texture (self->output_pipe, 1, self->pyr.down[0].texture);
+                    cogl_pipeline_set_layer_texture (self->output_pipe, 2, wide_rt->texture);
                 }
 
                 float sc = MAX (1.0f, self->scale_factor);
@@ -74,6 +143,12 @@ xde_spotlight_effect_paint_node (ClutterEffect           *effect,
                 xde_set_u1f (op, "region_h", (float) blur_rt->used_h / (float) MAX (1, blur_rt->height));
                 xde_set_u1f (op, "sharp_region_w", (float) self->pyr.down[0].used_w / (float) MAX (1, self->pyr.down[0].width));
                 xde_set_u1f (op, "sharp_region_h", (float) self->pyr.down[0].used_h / (float) MAX (1, self->pyr.down[0].height));
+                xde_set_u1f (op, "wide_region_w", (float) wide_rt->used_w / (float) MAX (1, wide_rt->width));
+                xde_set_u1f (op, "wide_region_h", (float) wide_rt->used_h / (float) MAX (1, wide_rt->height));
+                xde_set_u1f (op, "sub_off_x", sub_ox);
+                xde_set_u1f (op, "sub_off_y", sub_oy);
+                xde_set_u1f (op, "sub_scale_x", sub_sx);
+                xde_set_u1f (op, "sub_scale_y", sub_sy);
                 xde_set_u1f (op, "blur_mix", self->blur_mix);
 
                 xde_set_u1f (op, "pill_cx", self->pill_cx);
@@ -102,14 +177,32 @@ xde_spotlight_effect_paint_node (ClutterEffect           *effect,
                 xde_set_u1f (op, "pointer_x", self->pointer_x);
                 xde_set_u1f (op, "pointer_active", self->pointer_active);
 
+                xde_set_u1f (op, "saturation_mul", self->mat.saturation_mul);
+                xde_set_u1f (op, "bevel_power", self->mat.bevel_power);
+                xde_set_u1f (op, "outer_lip", self->mat.outer_lip);
+                xde_set_u1f (op, "wide_bleed", self->mat.wide_bleed);
+                xde_set_u1f (op, "wide_dark_glow", self->mat.wide_dark_glow);
+                xde_set_u1f (op, "rim_ease", self->mat.rim_ease);
+                xde_set_u1f (op, "rim_glow_len", self->mat.rim_glow_len);
+                xde_set_u1f (op, "tint", self->mat.tint);
+                xde_set_u1f (op, "tint_max", self->mat.tint_max);
+                xde_set_u1f (op, "shadow_alpha", self->mat.shadow_alpha);
+                xde_set_u1f (op, "shadow_blur", self->mat.shadow_blur * sc);
+                xde_set_u1f (op, "shadow_y", self->mat.shadow_y * sc);
+
                 float pa = (float) clutter_actor_get_paint_opacity (actor) / 255.0f;
                 CoglColor c;
                 cogl_color_init_from_4f (&c, pa, pa, pa, pa);
                 cogl_pipeline_set_color (op, &c);
 
-                ClutterActorBox local_box = { 0.0f, 0.0f, bw, bh };
+                float spad = compute_spotlight_shadow_pad (self);
+                ClutterActorBox draw_box = { -spad, -spad, bw + spad, bh + spad };
+                float u1 = -spad / bw;
+                float v1 = -spad / bh;
+                float u2 = 1.0f + spad / bw;
+                float v2 = 1.0f + spad / bh;
                 ClutterPaintNode *out = clutter_pipeline_node_new (op);
-                clutter_paint_node_add_texture_rectangle (out, &local_box, 0.0f, 0.0f, 1.0f, 1.0f);
+                clutter_paint_node_add_texture_rectangle (out, &draw_box, u1, v1, u2, v2);
                 clutter_paint_node_add_child (node, out);
                 clutter_paint_node_unref (out);
             }
@@ -135,6 +228,7 @@ static void
 xde_spotlight_effect_class_init (XdeSpotlightEffectClass *klass)
 {
     G_OBJECT_CLASS (klass)->dispose = xde_spotlight_effect_dispose;
+    CLUTTER_EFFECT_CLASS (klass)->modify_paint_volume = xde_spotlight_effect_modify_paint_volume;
     CLUTTER_EFFECT_CLASS (klass)->paint_node = xde_spotlight_effect_paint_node;
 }
 
@@ -142,6 +236,7 @@ static void
 xde_spotlight_effect_init (XdeSpotlightEffect *self)
 {
     self->clarity = XDE_CLARITY_BALANCED_CLEAR;
+    self->tint_amount = -1.0f;
     self->mat = xde_material_get_preset_with_clarity (
         XDE_MATERIAL_CAPSULE_LIQUID_GLASS, (XdeGlassClarityMode) self->clarity);
     self->scale_factor = 1.0f;
@@ -149,6 +244,7 @@ xde_spotlight_effect_init (XdeSpotlightEffect *self)
     self->opacity_factor = 1.0f;
     self->active_idx = -1;
     self->pyr.active_passes = -1;
+    self->pyr.active_wide_passes = -1;
 }
 
 static inline void
@@ -206,9 +302,20 @@ xde_spotlight_effect_set_state (XdeSpotlightEffect *self,
     int cm = CLAMP (clarity_mode, 0, 2);
     if (self->clarity != cm) {
         self->clarity = cm;
-        self->mat = xde_material_get_preset_with_clarity (
-            XDE_MATERIAL_CAPSULE_LIQUID_GLASS, (XdeGlassClarityMode) cm);
+        spotlight_refresh_material (self);
     }
+    sp_queue (self);
+}
+
+void
+xde_spotlight_effect_set_tint_amount (XdeSpotlightEffect *self, float amount)
+{
+    g_return_if_fail (XDE_IS_SPOTLIGHT_EFFECT (self));
+    float a = amount < 0.0f ? -1.0f : CLAMP (amount, 0.0f, 1.0f);
+    if (fabsf (self->tint_amount - a) < 1e-3f)
+        return;
+    self->tint_amount = a;
+    spotlight_refresh_material (self);
     sp_queue (self);
 }
 

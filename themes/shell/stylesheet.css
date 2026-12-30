@@ -35,8 +35,8 @@
 }
 
 #panel.macos-panel-light-bg .panel-button .macos-ime-badge {
-    border-color: rgba(12, 13, 18, 0.84) !important;
-    color: rgba(12, 13, 18, 0.92) !important;
+    background-color: rgba(25, 26, 32, 0.76) !important;
+    color: white !important;
 }
 
 #panel.macos-panel-light-bg .panel-button:active,
@@ -161,21 +161,23 @@
 }
 
 /* macOS top-bar boxed IME badge (localized glyph / "A" dead-center inside exact 20x15 rounded rect) */
-#panel .panel-button .macos-ime-badge {
-    border: 1.2px solid rgba(255, 255, 255, 0.88);
-    border-radius: 4px;
-    width: 20px;
-    min-width: 20px;
-    max-width: 20px;
-    height: 15px;
-    min-height: 15px;
-    max-height: 15px;
-    padding: 1px 0 0 0;
+#panel .panel-button .macos-ime-badge,
+.xde-input-source .macos-ime-badge {
+    background-color: rgba(255,255,255,0.86);
+    color: #303136 !important;
+    border: none;
+    border-radius: 5px;
+    width: 22px;
+    height: 16px;
+    padding: 0;
     margin: 0;
     text-align: center;
-    font-size: 10px;
-    font-weight: 600;
-    color: #ffffff;
+    text-shadow: none;
+    font-size: 11px;
+    font-weight: 700;
+}
+.xde-input-source .macos-ime-badge {
+    margin-right: 3px;
 }
 
 /* Authentic macOS / iOS 26 coral-red notification badge (perfect circle for 1-digit, stadium pill for 2+) */
@@ -509,7 +511,7 @@
     spacing-columns: 8px;
 }
 
-/* macOS 27 Liquid Glass Long-Capsule IBus IME Candidate Bar */
+/* macOS 27 Liquid Glass Compact IBus IME Candidate Bar */
 .candidate-popup-boxpointer {
     -arrow-rise: 0px !important;
     -arrow-base: 0px !important;
@@ -534,12 +536,12 @@
 }
 
 .candidate-popup-text {
-    font-size: 11px !important;
+    font-size: 12px !important;
     font-weight: 500 !important;
     padding: 2px 8px 3px 8px !important;
     margin: 0 !important;
     color: rgba(255, 255, 255, 0.78) !important;
-    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.24);
+    text-shadow: none;
 }
 
 .candidate-box {
@@ -548,7 +550,7 @@
     margin: 0 !important;
     spacing: 3px !important;
     min-height: 0 !important;
-    transition-duration: 130ms;
+    transition-duration: 55ms;
 }
 
 .candidate-box:hover {
@@ -558,12 +560,12 @@
 .candidate-box:selected {
     background-color: #0a84ff !important;
     color: #ffffff !important;
-    box-shadow: 0 2px 6px rgba(10, 132, 255, 0.34) !important;
+    box-shadow: none !important;
 }
 
 .candidate-index {
-    font-size: 9.5px !important;
-    font-weight: 600 !important;
+    font-size: 9px !important;
+    font-weight: 500 !important;
     color: rgba(255, 255, 255, 0.56) !important;
     padding: 0 2px 0 0 !important;
 }
@@ -573,11 +575,11 @@
 }
 
 .candidate-label {
-    font-size: 12px !important;
+    font-size: 14px !important;
     font-weight: 500 !important;
     letter-spacing: 0.01em;
     color: rgba(255, 255, 255, 0.96) !important;
-    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.24);
+    text-shadow: none;
 }
 
 .candidate-box:selected .candidate-label {
@@ -3294,9 +3296,9 @@ stage { font-family: Inter; font-size: 13px; }
 .xde-calendar-arrow { width: 21px; color: white; font-size: 20px; border-radius: 10px; }
 .xde-calendar-arrow:hover { background-color: rgba(255,255,255,0.18); }
 
-/* Keep the specular edge inside the surface so rows do not move on hover. */
+/* Native shader owns the curved specular rim (no straight CSS inset double-rim). */
 .xde-cc-capsule, .xde-cc-media-card, .xde-cc-slider-card, .xde-cc-circle-btn {
-    box-shadow: inset 0 1px 0 rgba(255,255,255,0.19);
+    box-shadow: none;
     transition-duration: 110ms;
 }
 .xde-cc-slider-track { background-color: rgba(8,12,19,0.24); }
@@ -3310,7 +3312,7 @@ stage { font-family: Inter; font-size: 13px; }
 }
 .message.xde-notice .event-time { color: rgba(255,255,255,0.78); font-size: 11px; }
 
-/* Unified macOS 27 surface corner radius (14px) across floating glass cards/menus/dialogs */
+/* Unified macOS 27 surface corner radius (13px) across floating glass cards/menus/dialogs */
 .xde-glass-menu,
 .xde-toolbar-popover,
 .xde-dock-window-picker,
@@ -3333,14 +3335,8 @@ stage { font-family: Inter; font-size: 13px; }
 .screenshot-ui-panel,
 .resize-popup,
 .app-folder-dialog,
-.macos-apps-card,
-.xde-cc-media-card,
-.xde-cc-slider-card,
-.xde-cc-edit-drawer,
-.xde-widget-card,
-.xde-calendar-week,
 .xde-dock-tooltip {
-    border-radius: 14px !important;
+    border-radius: 13px !important;
 }
 
 /* Unified subtle dual glass rim (thin white inner + thin dark outer) for non-shader CSS cards */
@@ -3506,3 +3502,61 @@ stage { font-family: Inter; font-size: 13px; }
 .message.xde-notice .message-action-bin > StButton:hover {
     background-color: #0a74df;
 }
+
+/* Match each native clipping radius instead of applying menu geometry to all surfaces. */
+.xde-toolbar-popover { border-radius: 15px !important; }
+.macos-apps-card { border-radius: 25px !important; }
+.xde-cc-media-card { border-radius: 32px !important; }
+.xde-cc-slider-card { border-radius: 32px !important; }
+.xde-cc-edit-drawer, .xde-widget-card, .xde-calendar-week,
+.xde-nc-root .message.xde-notice, .xde-nc-root .xde-nc-empty-card.xde-glass-surface,
+.notification-banner, .notification-banner.xde-glass-surface .message,
+.xde-native-banner, .xde-native-banner.xde-glass-surface .message {
+    border-radius: 20px !important;
+}
+.xde-nc-root { spacing: 7px; }
+.xde-nc-header { padding: 2px 4px; }
+.xde-nc-title { font-size: 18px; font-weight: 600; }
+.xde-nc-list { padding: 0; spacing: 7px; }
+.xde-nc-footer { spacing: 7px; padding: 5px 0; }
+.xde-nc-clear-pill { padding: 0; width: 23px; height: 23px; border-radius: 99px; }
+.xde-nc-edit-pill { padding: 4px 13px; font-size: 12px; }
+.xde-nc-root .message.xde-notice { padding: 11px 12px !important; }
+
+/* Finder-style desktop selection keeps the image and title separate. */
+.xde-desktop-icon, .xde-desktop-icon:hover, .xde-desktop-icon.selected,
+.xde-desktop-icon:active {
+    padding: 2px 0;
+    border: none;
+    background-color: transparent;
+    transition-duration: 0ms;
+}
+.xde-desktop-icon-box { spacing: 2px; }
+.xde-desktop-file-image { padding: 4px; border-radius: 8px; }
+.xde-desktop-icon.selected .xde-desktop-file-image {
+    background-color: rgba(28, 29, 34, 0.55);
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,0.18);
+}
+.xde-desktop-icon .xde-desktop-icon-label {
+    max-width: 96px; padding: 1px 4px; font-size: 11px; border-radius: 4px;
+}
+.xde-desktop-icon.selected .xde-desktop-icon-label {
+    background-color: #0a74df; color: white; text-shadow: none;
+}
+
+/* Four 64px cells, three 12px gutters. */
+.xde-cc-content, .xde-cc-row, .xde-cc-circle-row, .xde-cc-left-col { spacing: 12px; }
+.xde-cc-capsule, .xde-cc-focus-pill { padding: 0 14px; border-radius: 32px; }
+.xde-cc-capsule-inner, .xde-cc-focus-inner { spacing: 7px; }
+.xde-cc-icon-badge { width: 36px; height: 36px; }
+.xde-cc-content .xde-cc-pill-title, .xde-cc-content .xde-cc-media-title,
+.xde-cc-content .xde-cc-slider-title { font-size: 12px; font-weight: 600; }
+.xde-cc-content .xde-cc-pill-sub { font-size: 11px; }
+.xde-cc-media-card { padding: 12px 14px; spacing: 3px; }
+.xde-cc-media-controls { margin-top: 1px; spacing: 7px; }
+.xde-cc-slider-card { padding: 11px 16px 6px; spacing: 1px; }
+.xde-cc-slider-card .xde-cc-slider-track { background-color: transparent; }
+.xde-cc-slider-card .xde-cc-slider-rail { box-shadow: none; }
+.xde-cc-edit-pill { padding: 4px 10px; }
+.xde-cc-audio-output { background-color: rgba(255,255,255,0.18); border-radius: 13px; color: white; }
+.xde-cc-audio-output:hover { background-color: rgba(255,255,255,0.30); }

@@ -1,3 +1,4 @@
+import { isActorAlive, trackActor } from './actorSafe.js';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Shell from 'gi://Shell';
@@ -32,6 +33,7 @@ export class LumaMonitor {
 
     constructor(hub: EventHub, onThemeChange?: (isLight: boolean) => void) {
         this._onThemeChange = onThemeChange;
+        trackActor(Main.panel);
         this._bgSettings = new Gio.Settings({ schema_id: 'org.gnome.desktop.background' });
         this._ifaceSettings = new Gio.Settings({ schema_id: 'org.gnome.desktop.interface' });
         try { this._screenshot = new Shell.Screenshot(); } catch { this._screenshot = null; }
@@ -183,7 +185,7 @@ export class LumaMonitor {
 
     public _syncPanelState(): void {
         const panel = Main.panel;
-        if (!panel)
+        if (!isActorAlive(panel))
             return;
         if (
             Main.overview.visible ||
@@ -198,7 +200,7 @@ export class LumaMonitor {
 
     private _applyLightState(light: boolean): void {
         const panel = Main.panel;
-        if (!panel || this._isLightBg === light)
+        if (!isActorAlive(panel) || this._isLightBg === light)
             return;
         this._isLightBg = light;
         if (light)

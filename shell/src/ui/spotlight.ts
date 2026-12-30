@@ -481,6 +481,7 @@ export class XdeSpotlight {
     }
 
     private _updateShaderState(blurMix: number, opacity: number): void {
+        this._spotEffect?.set_tint_amount?.(this._glass.effectiveTint());
         this._spotEffect?.set_state(
             blurMix,
             opacity,
@@ -495,12 +496,12 @@ export class XdeSpotlight {
         const pillCenterStart = STAGE_W * 0.5;
         const pillCenterEnd = PILL_W * 0.5 + 8;
 
-        // Stage 1 (0..45ms): pill pops in centered
-        const pPop = Math.min(1, elapsedMs / 48);
+        // Resolve the pill before releasing the staggered shortcut bubbles.
+        const pPop = Math.min(1, elapsedMs / 86);
         const popEase = 1 - Math.pow(1 - pPop, 3);
 
-        // Stage 2 (42..300ms): pill shifts left while 4 bubbles peel out from right cap!
-        const tFan = Math.max(0, elapsedMs - 40);
+        // Stage 2 (50..260ms): pill shifts left while 4 bubbles peel out from right cap!
+        const tFan = Math.max(0, elapsedMs - 50);
         const fanParams = springParamsFor('SpotlightFan', getAnimationSoftness());
         const sPill = springValue(fanParams, tFan);
         const pillCx = pillCenterStart + (pillCenterEnd - pillCenterStart) * sPill;
@@ -993,6 +994,8 @@ export class XdeSpotlight {
         this._entry.text = '';
         this._setMode('all');
         this._resultsCard.visible = false;
+        this._barGroup.opacity = 255;
+        this._applyLiquidFanFrame(0);
         this._overlay.visible = true;
 
         try {
@@ -1001,9 +1004,10 @@ export class XdeSpotlight {
             this._grab = null;
         }
 
+        // Allow the last staggered bubble to reach its target before stopping.
         const rawFanDur = springSettleMs(
-            springParamsFor('SpotlightFan', getAnimationSoftness())) + 70;
-        const fanDur = Math.max(180, Math.round(rawFanDur * 0.72));
+            springParamsFor('SpotlightFan', getAnimationSoftness())) + 122;
+        const fanDur = 285;
         runSpringTimeline(
             this._barGroup,
             fanDur,
@@ -1025,15 +1029,14 @@ export class XdeSpotlight {
         }
         this._resultsCard.visible = false;
 
+        // Fade the current pose, including interrupted opens.
         runSpringTimeline(
             this._barGroup,
-            110,
-            (elapsedMs) => {
-                const p = Math.min(1, elapsedMs / 110);
-                const e = 1 - Math.pow(1 - p, 2);
-                const alpha = 1 - e;
+            105,
+            (_, p) => {
+                const alpha = (1 - p) ** 2;
                 this._barGroup.opacity = Math.round(255 * alpha);
-                this._updateShaderState(1 - e * 0.5, alpha);
+
             },
             () => {
                 if (!this._isOpen && this._overlay) {

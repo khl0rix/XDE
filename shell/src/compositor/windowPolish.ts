@@ -35,6 +35,9 @@ interface ActiveLampWarp {
     layerH: number;
     clone: any;
     effect: any;
+    glassGroup: any | null;
+    projection: { x: number; y: number; width: number };
+    glassEffect: any;
     timeline: any;
     newFrameId: number;
     completedId: number;
@@ -271,7 +274,8 @@ export class WindowPolish {
         if (
             wt !== Meta.WindowType.NORMAL &&
             wt !== Meta.WindowType.DIALOG &&
-            wt !== Meta.WindowType.MODAL_DIALOG
+            wt !== Meta.WindowType.MODAL_DIALOG &&
+            wt !== Meta.WindowType.UTILITY
         ) {
             return false;
         }
@@ -373,8 +377,7 @@ export class WindowPolish {
                     actor.set_pivot_point(0, 0);
                     return;
                 }
-                // Match panel battery popover appear animation: crisp in-place
-                // pure-opacity snap with zero corner/center scaling or slide.
+                // macOS-measured crisp in-place appear (~60ms pure opacity fade, no scaling).
                 const startOpacity = Math.max(0, Math.min(255, actor.opacity ?? 255));
                 const fresh = startOpacity >= 250;
                 actor.set({
@@ -385,7 +388,7 @@ export class WindowPolish {
                     opacity: fresh ? 0 : startOpacity,
                 });
                 actor.set_pivot_point(0, 0);
-                animatePopoverOpen(actor);
+                animatePopoverOpen(actor, undefined, { durationMs: 60 });
             }),
         });
     }
@@ -445,12 +448,6 @@ export class WindowPolish {
             });
             trackActor(card);
             card.set_pivot_point(0.5, 0.5);
-            const blur = new Shell.BlurEffect({
-                mode: Shell.BlurMode.ACTOR,
-                radius: 0,
-                brightness: 1,
-            });
-            card.add_effect_with_name('exit-blur', blur);
             if (global.window_group?.get_parent?.() === Main.uiGroup)
                 Main.uiGroup.insert_child_above(card, global.window_group);
             else
@@ -458,23 +455,24 @@ export class WindowPolish {
 
             this._activeSnapshots.add(card);
             const startOpacity = card.opacity;
-            // WindowClose / PopoverDissolve spring (0.24/1.0, critically
-            // damped: closing never bounces back into view, Softness
-            // floor keeps it that way). The real window actor is already
-            // unmanaging — Mutter/Shell offer no way to animate it out
-            // in place — so the spring drives this snapshot card, which
-            // is also why it cannot double-play with a stock close
-            // animation (there is none to suppress).
+            const isWindow = preset === 'WindowClose';
+            const durationMs = isWindow ? 125 : 140;
+            // macOS-measured close dissolve: crisp ~125ms fade with subtle
+            // center shrink (1.0 -> 0.92 for windows, pure fade for popups),
+            // without heavy blur smear.
             runPresetSpring(card, preset, s => {
                 if (!isActorAlive(card)) return;
-                // In-place optical dissolve matching panel battery popover (no scale shrink).
-                card.opacity = Math.round(startOpacity * (1 - Math.min(1, Math.max(0, s) * 1.25)));
-                try { blur.radius = 16 * Math.min(1, Math.max(0, s)); } catch { /* ignore */ }
+                const p = Math.min(1, Math.max(0, s));
+                card.opacity = Math.round(startOpacity * (1 - Math.min(1, p * 1.15)));
+                if (isWindow) {
+                    const sc = 1 - 0.08 * p;
+                    card.set_scale(sc, sc);
+                }
             }, () => {
                 this._activeSnapshots.delete(card);
                 if (isActorAlive(card))
                     card.destroy();
-            });
+            }, { durationMs });
         } catch { /* ignore */ }
     }
 
@@ -504,14 +502,13 @@ export class WindowPolish {
         wm._sizeChangedWindow = function (shellwm: any, actor: any) {
             origSizeChanged.call(this, shellwm, actor);
             try {
-                // macOS magnitudes: full screen ~0.5s, fill/zoom ~0.32s,
-                // restore slightly faster. Meta.SizeChange: MAXIMIZE=0,
-                // UNMAXIMIZE=1, FULLSCREEN=2, UNFULLSCREEN=3 (values read
-                // defensively; unknown changes keep the fill duration).
+                // macOS-measured magnitudes: full screen ~330ms enter / ~360ms exit,
+                // fill/zoom ~280ms, restore ~260ms. Meta.SizeChange: MAXIMIZE=0,
+                // UNMAXIMIZE=1, FULLSCREEN=2, UNFULLSCREEN=3.
                 const change = actor.__animationInfo?.change;
-                const dur = change === 2 ? 500
-                    : change === 3 ? 460
-                    : change === 1 ? 300 : 320;
+                const dur = change === 2 ? 330
+                    : change === 3 ? 360
+                    : change === 1 ? 260 : 280;
                 const mode = settle;
                 const clone = actor.__animationInfo?.clone;
                 const hasGlass = Boolean(glass.getEffect(actor));
@@ -551,7 +548,8 @@ export class WindowPolish {
         if (
             wt !== Meta.WindowType.NORMAL &&
             wt !== Meta.WindowType.DIALOG &&
-            wt !== Meta.WindowType.MODAL_DIALOG
+            wt !== Meta.WindowType.MODAL_DIALOG &&
+            wt !== Meta.WindowType.UTILITY
         ) {
             return false;
         }
@@ -845,12 +843,12 @@ export class WindowPolish {
             rec.roundedTarget = target;
         }
         const activeRoundedTarget = rec.roundedTarget;
-        // Full-screen enter/exit tweens the radius 14<->0 through an override
+        // Full-screen enter/exit tweens the radius 24<->0 through an override
         // (macOS morphs the corners instead of snapping them square).
         const radiusOverride = this._radiusOverrides.get(win);
-        let radius = radiusOverride !== undefined
+        const radius = radiusOverride !== undefined
             ? radiusOverride
-            : fullscreen ? 0 : this._config.current.windowCornerRadius;
+            : isMaxOrFs ? 0 : this._config.current.windowCornerRadius;
         let pad = { left: 0, right: 0, top: 0, bottom: 0 };
 
         for (const id of ids) {
@@ -863,13 +861,9 @@ export class WindowPolish {
             }
         }
 
-        // macOS 27: one uniform, smaller corner radius for every window. The
-        // configured radius IS the effective radius (default 14px) — the old
-        // Tahoe-era cornerScale 1.15 inflation (20 -> 23px) is gone, so the
-        // rounded clip, drop shadow and window glass all share this value.
-        // Exact proportional mapping from `frame_rect` inside `buffer_rect` into `targetActor` coordinates.
-        // Handles Wayland CSD shadow margins, XWayland scaling, fractional HiDPI, and live resize identically!
-        const targetActor = isActorAlive(activeRoundedTarget) ? activeRoundedTarget : actor;
+        // Clip the composed buffer once. Shadow, glass and border must consume
+        // the same snapped endpoints even while frame and buffer sizes diverge.
+        const targetActor = actor;
         const actorW = Math.max(0, targetActor.width || buffer.width || frame.width);
         const actorH = Math.max(0, targetActor.height || buffer.height || frame.height);
         const sx = buffer.width > 0 ? (actorW / buffer.width) : 1.0;
@@ -914,47 +908,17 @@ export class WindowPolish {
                 if (parent && rec.shadowActor.get_parent?.() === parent) {
                     try { parent.set_child_below_sibling(rec.shadowActor, actor); } catch { /* ignore */ }
                 }
-                const fullW = Math.max(0, actor.width || buffer.width || frame.width);
-                const fullH = Math.max(0, actor.height || buffer.height || frame.height);
-                const asx = buffer.width > 0 ? (fullW / buffer.width) : 1.0;
-                const asy = buffer.height > 0 ? (fullH / buffer.height) : 1.0;
-                let sx1 = Math.max(0, (frame.x - buffer.x) * asx) + pad.left;
-                let sy1 = Math.max(0, (frame.y - buffer.y) * asy) + pad.top;
-                let sx2 = Math.min(fullW, (frame.x - buffer.x + frame.width) * asx) - pad.right;
-                let sy2 = Math.min(fullH, (frame.y - buffer.y + frame.height) * asy) - pad.bottom;
-                if (sx2 <= sx1 + 2) { sx1 = 0; sx2 = fullW; }
-                if (sy2 <= sy1 + 2) { sy1 = 0; sy2 = fullH; }
-
-                if (focused)
-                    rec.shadowEffect.update(snap(sx1), snap(sy1), snap(sx2), snap(sy2), radius, 0.0, 8.0, 30.0, -2.0, 0.34);
-                else
-                    rec.shadowEffect.update(snap(sx1), snap(sy1), snap(sx2), snap(sy2), radius, 0.0, 4.0, 20.0, -3.0, 0.19);
+                rec.shadowEffect.update(bx1, by1, bx2, by2, radius, 0.0,
+                    focused ? 8 : 4, focused ? 30 : 20, focused ? -2 : -3, focused ? 0.29 : 0.16);
             }
         }
 
         if (rec.isWhitelistedGlass) {
             const visible = Boolean(actor.visible && !win.minimized && !Main.overview.visible);
-            // Map identical content rect into `actor` space (same continuous contour as `roundedEffect`)
-            const fullW = Math.max(0, actor.width || buffer.width || frame.width);
-            const fullH = Math.max(0, actor.height || buffer.height || frame.height);
-            const asx = buffer.width > 0 ? (fullW / buffer.width) : 1.0;
-            const asy = buffer.height > 0 ? (fullH / buffer.height) : 1.0;
-            const clipX = Math.max(0, (frame.x - buffer.x) * asx) + (isMaxOrFs ? 0 : pad.left);
-            const clipY = Math.max(0, (frame.y - buffer.y) * asy) + (isMaxOrFs ? 0 : pad.top);
-            const clipW = Math.max(0, frame.width * asx - (isMaxOrFs ? 0 : (pad.left + pad.right)));
-            const clipH = Math.max(0, frame.height * asy - (isMaxOrFs ? 0 : (pad.top + pad.bottom)));
-            rec.glassFrame = { x: snap(clipX), y: snap(clipY),
-                w: snap(clipX + clipW) - snap(clipX), h: snap(clipY + clipH) - snap(clipY), radius };
-            this._glass.syncWindowGlass(
-                actor,
-                snap(clipX),
-                snap(clipY),
-                snap(clipX + clipW) - snap(clipX),
-                snap(clipY + clipH) - snap(clipY),
-                radius,
-                visible,
-                MaterialTier.AdaptiveWindowGlass,
-            );
+            const w = bx2 - bx1, h = by2 - by1;
+            rec.glassFrame = { x: bx1, y: by1, w, h, radius };
+            this._glass.syncWindowGlass(actor, bx1, by1, w, h, radius, visible,
+                MaterialTier.AdaptiveWindowGlass);
             const tint = focused ? -1 : this._interface.get_string('color-scheme') === 'prefer-dark' ? 0.15 : 0.93;
             this._glass.getEffect(actor)?.set_inactive_tint?.(tint);
         }
@@ -963,9 +927,9 @@ export class WindowPolish {
             const shouldClip = !fullscreen && radius > 0.5 && actorW > 20 && actorH > 20;
             roundedEffect.enabled = shouldClip;
             if (shouldClip) {
-                // Dual optical perimeter rim: 1px dark outer hairline + 1px white inner specular rim.
+                // Single physical-pixel hairline with luminance-dependent contrast.
                 const borderW = 1;
-                const borderA = focused ? 0.28 : 0.16;
+                const borderA = focused ? 0.19 : 0.11;
                 roundedEffect.update(bx1, by1, bx2, by2, radius, 0.0, borderW, 1.0, 1.0, 1.0, borderA);
             }
         }
@@ -1133,7 +1097,7 @@ export class WindowPolish {
         layerW: number,
         layerH: number,
         minimize: boolean,
-    ): void {
+    ): ActiveLampWarp['projection'] {
         const primary = Main.layoutManager.primaryMonitor;
         const mon = Main.layoutManager.monitors[win.get_monitor?.()] ?? primary;
         const fallback = {
@@ -1188,6 +1152,9 @@ export class WindowPolish {
             errPx,
             wmCommitCount: this._wmCommitCount,
         };
+        const w = Math.max(1, Math.min(actor.width - left, frame.width * sx));
+        const h = Math.max(1, Math.min(actor.height - top, frame.height * sy));
+        return { x: (icon.x - actor.x - left) / w, y: (targetCenterY - actor.y - top) / h, width: iconW / w };
     }
 
     private _applyLampProgress(warp: ActiveLampWarp, u: number): void {
@@ -1197,6 +1164,11 @@ export class WindowPolish {
         const k = clamped <= split ? clamped / split : 1.0;
         const j = clamped > split ? (clamped - split) / (1.0 - split) : 0.0;
         warp.effect.set_progress(k, j);
+        const p = warp.projection;
+        warp.glassEffect?.set_lamp_projection?.(k, j, p.x, p.y, p.width);
+        // Keep shared backdrop capture live every warp frame so the warped
+        // window samples the real-time stage instead of a stale cropped rect.
+        warp.glassGroup?.syncAll?.(true);
         // Invalidate both the source capture and the entire swept mesh.
         warp.layer.queue_redraw();
         warp.clone.queue_redraw();
@@ -1252,6 +1224,10 @@ export class WindowPolish {
             try { warp.actor.disconnect(warp.destroyId); } catch { /* ignore */ }
             warp.destroyId = 0;
         }
+        if (warp.glassGroup) {
+            try { warp.glassGroup.destroy(); } catch { /* ignore */ }
+            warp.glassGroup = null;
+        }
         if (isActorAlive(warp.clone)) {
             try {
                 warp.effect?.get_actor?.()?.remove_effect(warp.effect);
@@ -1267,6 +1243,7 @@ export class WindowPolish {
             this._minimizedSnapshots.delete(warp.win);
             const rec = this._tracked.get(warp.win);
             if (rec) this._syncWindow(rec);
+            this._glass.invalidateAllCaches();
         }
         if (notifyWm && !warp.wmCompleted) {
             warp.wmCompleted = true;
@@ -1319,7 +1296,7 @@ export class WindowPolish {
             existing.hidingGuard = false;
 
             // Refresh live icon bounds in case Dock reordered/resized mid-animation!
-            this._configureLampEffect(
+            existing.projection = this._configureLampEffect(
                 existing.effect,
                 win,
                 actor,
@@ -1393,7 +1370,7 @@ export class WindowPolish {
         const layerW = Math.max(1, layerRight - layerX);
         const layerH = Math.max(1, layerBottom - layerY);
 
-        this._configureLampEffect(effect, win, actor, layerX, layerY, layerW, layerH, minimize);
+        const projection = this._configureLampEffect(effect, win, actor, layerX, layerY, layerW, layerH, minimize);
 
         const layer = new Clutter.Actor({
             name: 'xde-magic-lamp-layer',
@@ -1416,13 +1393,17 @@ export class WindowPolish {
         trackActor(clone);
         // Capture the stage before entering the deformation FBO. The clone
         // supplies foreground pixels only, so background changes remain live.
+        let glassGroup: any | null = null;
+        let glassEffect: any = null;
         if (live && glassFrame) {
             const source = new Clutter.Actor({ name: 'xde-lamp-backdrop',
-                x: clone.x, y: clone.y, width: actor.width, height: actor.height, reactive: false });
+                // Cover the swept path, including retargets and the Dock.
+                x: 0, y: 0, width: layerW, height: layerH, reactive: false });
             trackActor(source);
             layer.add_child(source);
-            const group = this._glass.createSharedGroup(source, 14);
-            const fx = group.attachCapsule(clone, MaterialTier.AdaptiveWindowGlass, glassFrame.radius);
+            glassGroup = this._glass.createSharedGroup(source, 14);
+            const fx = glassGroup.attachCapsule(clone, MaterialTier.AdaptiveWindowGlass, glassFrame.radius);
+            glassEffect = fx;
             fx?.set_clip_rect?.(glassFrame.x, glassFrame.y, glassFrame.w, glassFrame.h);
         }
         const surface = new Clutter.Actor({ name: 'xde-warp-surface', width: layerW, height: layerH, reactive: false });
@@ -1451,6 +1432,7 @@ export class WindowPolish {
             layerH,
             clone,
             effect,
+            glassGroup, glassEffect, projection,
             timeline: null,
             newFrameId: 0,
             completedId: 0,

@@ -15,7 +15,6 @@ import * as SystemActions from 'resource:///org/gnome/shell/misc/systemActions.j
 import { isActorAlive, trackActor } from '../core/actorSafe.js';
 import { MaterialTier, spawnManagedGtkApp } from '../core/config.js';
 import { EventHub } from '../core/eventHub.js';
-import { PowerProfilesClient, PowerProfileId } from '../core/powerProfiles.js';
 import { GlassManager } from '../compositor/glassManager.js';
 import { attachGel } from '../compositor/gel.js';
 import {
@@ -43,6 +42,8 @@ export interface TopBarCallbacks {
     onThemeRefresh?: () => void;
     /** macOS window operations (full screen/Fill/tile/…) on a window. */
     windowAction?: (win: any, action: string) => void;
+    desktopFolder?: () => void;
+    desktopOpen?: () => void;
     windowMode?: (win: any) => string;
 }
 
@@ -60,7 +61,6 @@ export interface TopBarCallbacks {
  */
 export class TopBarManager {
     private _glass: GlassManager;
-    private _power: PowerProfilesClient;
     private _cbs: TopBarCallbacks;
     private _unsubs: Array<() => void> = [];
     private _signals: Array<{ obj: any; id: number }> = [];
@@ -96,11 +96,9 @@ export class TopBarManager {
     constructor(
         hub: EventHub,
         glass: GlassManager,
-        power: PowerProfilesClient,
         cbs: TopBarCallbacks,
     ) {
         this._glass = glass;
-        this._power = power;
         this._cbs = cbs;
 
         this._buildMacOSPanelLayout(hub);
@@ -258,33 +256,15 @@ export class TopBarManager {
             return item;
         };
 
-        const profiles: Array<{ id: PowerProfileId; label: string }> = [
-            { id: 'performance', label: 'Performance Mode' },
-            { id: 'balanced', label: 'Balanced Mode' },
-            { id: 'power-saver', label: 'Power Saver Mode' },
-        ];
-        const powerItems = new Map<PowerProfileId, any>();
-        for (const p of profiles) {
-            powerItems.set(p.id, addItem(rogBtn.menu, p.label, () => this._power.setProfile(p.id)));
-        }
-        const syncPowerOrnaments = () => {
-            for (const [id, item] of powerItems) {
-                item.setOrnament(id === this._power.activeProfile ? PopupMenu.Ornament.CHECK : PopupMenu.Ornament.NONE);
-            }
-        };
         this._bind(rogBtn.menu, 'open-state-changed', (_m: any, open: boolean) => {
             if (open) {
                 this._cbs.onMenuOpened?.(true);
-                syncPowerOrnaments();
                 rogBtn.add_style_class_name('xde-panel-pill-active');
                 this._syncBlackBarContent(true);
             } else {
                 rogBtn.remove_style_class_name('xde-panel-pill-active');
             }
         });
-        this._unsubs.push(this._power.onChange(() => syncPowerOrnaments()));
-
-        rogBtn.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
         addItem(rogBtn.menu, 'System Settings…', () => spawnManagedGtkApp('gnome-control-center'));
         addItem(rogBtn.menu, 'System Monitor', () => spawnManagedGtkApp('gnome-system-monitor'));
         addItem(rogBtn.menu, 'About This Computer', () => spawnManagedGtkApp('gnome-control-center system about'));
@@ -332,6 +312,7 @@ export class TopBarManager {
 
         const getFocusWin = () => global.display?.focus_window ?? null;
         const { btn: appBtn, label: appLabel } = addMenuBtn('xde-active-app', 'active-app', 'Desktop', 'macos-active-app-btn', 1);
+        trackActor(appLabel);
         this._activeAppLabel = appLabel;
 
         let currentApp: any = null;
@@ -454,11 +435,16 @@ export class TopBarManager {
 
         const sep = (menu: any) => menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
         const rebuildOnOpen = (btn: any, build: (menu: any) => void) => {
-            this._bind(btn.menu, 'open-state-changed', (_m: any, open: boolean) => {
-                if (!open) return;
-                btn.menu.removeAll();
-                build(btn.menu);
-            });
+            // PopupMenu checks isEmpty before emitting open-state-changed.
+            const menu = btn.menu;
+            const open = menu.open.bind(menu);
+            menu.open = (...args: any[]) => {
+                if (!menu.isOpen) {
+                    menu.removeAll();
+                    build(menu);
+                }
+                return open(...args);
+            };
         };
 
         // --- App menu ---
@@ -507,7 +493,7 @@ export class TopBarManager {
 
         this._unsubs.push(hub.on('focus-app', (app: any | null) => {
             currentApp = app;
-            if (this._activeAppLabel)
+            if (isActorAlive(this._activeAppLabel))
                 this._activeAppLabel.text = app ? app.get_name() : 'Desktop';
         }));
 
@@ -528,8 +514,8 @@ export class TopBarManager {
                 // Desktop (Finder equivalent).
                 addItem(menu, 'New Window', newWindow, { shortcut: '⌘N' });
                 sep(menu);
-                addItem(menu, 'New Folder', () => {}, { shortcut: '⇧⌘N', disabled: true });
-                addItem(menu, 'Open…', () => {}, { shortcut: '⌘O', disabled: true });
+                addItem(menu, 'New Folder', () => this._cbs.desktopFolder?.(), { shortcut: '⇧⌘N' });
+                addItem(menu, 'Open…', () => this._cbs.desktopOpen?.(), { shortcut: '⌘O' });
                 sep(menu);
                 addItem(menu, 'Close Window', () => {}, { shortcut: '⌘W', disabled: true });
                 return;
@@ -901,27 +887,33 @@ export class TopBarManager {
             return t;
         };
         const styleNode = (node: any) => {
-            if (!node) return;
-            if (node instanceof St.Label) {
-                node.y_align = Clutter.ActorAlign.CENTER;
-                node.add_style_class_name('macos-ime-badge');
-                let guard = false;
-                const sync = () => {
-                    if (guard) return;
-                    const mapped = mapText(node.text);
-                    if (mapped && mapped !== node.text) {
-                        guard = true;
-                        node.text = mapped;
-                        guard = false;
-                    }
-                };
-                sync();
-                this._bind(node, 'notify::text', sync);
-                return;
-            }
-            for (const c of (node.get_children?.() ?? [])) styleNode(c);
+            if (!node || node.has_style_class_name?.('macos-ime-badge')) return;
+            node.y_align = Clutter.ActorAlign.CENTER;
+            node.add_style_class_name('macos-ime-badge');
+            const sync = () => {
+                const mapped = mapText(node.text);
+                if (mapped && mapped !== node.text) node.text = mapped;
+            };
+            sync();
+            this._bind(node, 'notify::text', sync);
         };
-        styleNode(kb);
+        const syncSources = () => {
+            for (const [key, item] of Object.entries<any>(kb._menuItems ?? {})) {
+                const panelLabel = kb._indicatorLabels?.[key];
+                styleNode(panelLabel);
+                if (!item.indicator || !item.label) continue;
+                styleNode(item.indicator);
+                item.add_style_class_name('xde-input-source');
+                item.set_child_below_sibling(item.indicator, item.label);
+                if (item._ornament !== PopupMenu.Ornament.HIDDEN)
+                    item.setOrnament(panelLabel?.visible ? PopupMenu.Ornament.CHECK : PopupMenu.Ornament.NONE);
+            }
+        };
+        syncSources();
+        this._bind(kb.menu, 'open-state-changed', (_menu: any, open: boolean) => {
+            if (open) syncSources();
+        });
+        this._bind(kb._inputSourceManager, 'sources-changed', syncSources);
     }
 
     /**
@@ -968,7 +960,7 @@ export class TopBarManager {
                 innerChild?.add_style_class_name?.('xde-glass-surface');
                 fx = glass.attach(binTarget, {
                     tier: MaterialTier.FrostedLiquidGlass,
-                    cornerRadius: 14,
+                    cornerRadius: 13,
                     interactivePointer: false,
                 });
             }

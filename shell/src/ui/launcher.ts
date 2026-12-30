@@ -1,5 +1,6 @@
+import { particleFade } from '../compositor/particleFade.js';
 import { animationsEnabled } from '../core/animationPolicy.js';
-import { cancelActorMotion, runPresetSpring } from '../compositor/motion.js';
+import { cancelActorMotion, runSpringTimeline } from '../compositor/motion.js';
 import { PointerDrag } from './pointerDrag.js';
 import type { XdeDock } from './dock.js';
 import Clutter from 'gi://Clutter';
@@ -14,7 +15,6 @@ import * as AppFavorites from 'resource:///org/gnome/shell/ui/appFavorites.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { isActorAlive, SafeModalGrab, trackActor } from '../core/actorSafe.js';
 import { MaterialTier } from '../core/config.js';
-import { attachGel } from '../compositor/gel.js';
 import { GlassManager } from '../compositor/glassManager.js';
 
 interface CategorySpec {
@@ -33,12 +33,12 @@ const CATEGORIES: readonly CategorySpec[] = [
     { id: 'system', label: 'System', match: ['System', 'Settings', 'PackageManager', 'Monitor'] },
 ];
 
-const CARD_W = 740;
-const CARD_H = 508;
+const CARD_W = 844;
+const CARD_H = 576;
 const GRID_MAX_COLS = 7;
 const GRID_MIN_COL_W = 94;
 const LIST_MIN_TWO_COL_W = 520;
-const GRID_ICON_SIZE = 56;
+const GRID_ICON_SIZE = 62;
 const LIST_ICON_SIZE = 36;
 
 // Custom overlay whose vfunc_pick immediately stops blocking clicks the instant close() starts
@@ -100,15 +100,8 @@ export function getVisibleInstalledApps(): any[] {
 /**
  * macOS 27 Floating Applications Launcher — 1:1 parity with `macos-apps-launcher@local`.
  *
- * - Strictly centered inside `workArea` (`740 × 508` responsive card + cached exterior soft shadow halo).
- * - Open animation: AppsBloom spring (0.42/0.72, Softness-aware),
- *   `pivot(0.5, 0.5)`, `scale 0.92 -> 1.00` with the spring's own ~3.8%
- *   overshoot past 1 (replacing the old hand-tuned 1.012 two-stage ease),
- *   `ty +12 -> 0`, overlay fade leading the spring; interruptible from
- *   the live transform when reopening mid-close.
- * - Close animation: immediate `SafeModalGrab.release()` + `reactive = false`,
- *   PopoverDissolve spring (0.24/1.0) driving `Shell.BlurEffect('dissolve-blur')`
- *   `radius 0 -> 22`, `scale -> 0.94`, `ty -> +6`, `opacity -> 0`.
+ * - The recorded launcher settles inward from an enlarged, translucent
+ *   first frame. Keep its shadow and card in lockstep across reversals.
  * - Top frequent-apps row + divider + A-Z grid, Grid/2-col List toggle, `Tab` category cycling,
  *   IBus composition guard, and right-click Pin/Unpin to Dock with OSD feedback.
  */
@@ -189,6 +182,9 @@ export class XdeLauncher {
             return Clutter.EVENT_PROPAGATE;
         });
         this._overlay.connect('key-press-event', (_a: any, ev: any) => this._onKeyPress(ev));
+        // Prevent AUTOMATIC_FOR_OPACITY from redirecting `_overlay` to an empty FBO
+        // while fading open/close so `_card`'s XdeGlassEffect samples the live stage.
+        try { this._overlay.set_offscreen_redirect?.(0 as any); } catch { /* ignore */ }
 
         // Exterior soft drop shadow cached in Cairo (never bleeds inside transparent glass card!)
         this._shadow = new St.DrawingArea({
@@ -345,7 +341,7 @@ export class XdeLauncher {
 
         this._glass.attach(this._card, {
             tier: MaterialTier.DeepAtmosphericGlass,
-            cornerRadius: 14,
+            cornerRadius: 25,
             interactivePointer: false,
         });
     }
@@ -440,9 +436,6 @@ export class XdeLauncher {
             reactive: true,
             x_expand: true,
         });
-        // Gel on the icon; capture phase because _attachAppActions stops
-        // the primary press in captured-event for drag-to-Dock.
-        attachGel(tile, { target: iconBin, eventPhase: 'capture' });
         this._attachAppActions(tile, app);
         return tile;
     }
@@ -480,7 +473,6 @@ export class XdeLauncher {
             reactive: true,
             x_expand: true,
         });
-        attachGel(rowBtn, { target: iconBin, eventPhase: 'capture' });
         this._attachAppActions(rowBtn, app);
         return rowBtn;
     }
@@ -565,7 +557,7 @@ export class XdeLauncher {
     }
 
     private _launchApp(app: any): void {
-        this.close(false);
+        this.close(true);
         try {
             if (app.state === Shell.AppState.RUNNING && app.can_open_new_window?.())
                 app.open_new_window(-1);
@@ -635,16 +627,26 @@ export class XdeLauncher {
         return Clutter.EVENT_PROPAGATE;
     }
 
-    private _clearDissolve(keepBlur = false): void {
-        if (isActorAlive(this._card)) {
-            // The bloom/dissolve spring timeline lives on the card.
-            cancelActorMotion(this._card);
-            this._card.remove_all_transitions();
-            if (!keepBlur)
-                try { this._card.remove_effect_by_name?.('dissolve-blur'); } catch { /* ignore */ }
+    // Blur only the grid. Blurring the entire card would also capture the
+    // live backdrop into an offscreen texture during the transition.
+    private _reveal(p: number): void {
+        // Keep the native stage capture outside the temporary mask.
+        for (const child of this._card.get_children()) particleFade(child, p);
+    }
+
+    private _gridBlur(radius: number): void {
+        if (!isActorAlive(this._scroll)) return;
+        const name = 'apps-focus';
+        let fx = this._scroll.get_effect(name);
+        const pixels = Math.round(radius);
+        if (pixels <= 0) {
+            if (fx) this._scroll.remove_effect(fx);
+            return;
         }
-        if (isActorAlive(this._shadow))
-            this._shadow.remove_all_transitions();
+        if (!fx) {
+            fx = new Shell.BlurEffect({ mode: Shell.BlurMode.ACTOR, brightness: 1, radius: pixels });
+            this._scroll.add_effect_with_name(name, fx);
+        } else if (fx.radius !== pixels) fx.radius = pixels;
     }
 
     public open(): void {
@@ -656,12 +658,16 @@ export class XdeLauncher {
         const mon = Main.layoutManager.currentMonitor ?? Main.layoutManager.primaryMonitor;
         if (!mon) return;
 
-        // Strictly centered inside monitor workArea — exact 1:1 parity with `macos-apps-launcher@local`!
+        // Proportionally responsive across monitor sizes: matches macOS 27's 844x576
+        // on 1440x900, expands gracefully up to 1020x680 on 1728x1080 / 1920x1080 / QHD,
+        // and shrinks cleanly on compact screens with automatic column reflow.
         const workArea = Main.layoutManager.getWorkAreaForMonitor(mon.index);
         const hInset = Math.min(32, Math.floor(workArea.width * 0.03));
         const vInset = Math.min(34, Math.floor(workArea.height * 0.04));
-        const width = Math.min(CARD_W, workArea.width - 2 * hInset);
-        const height = Math.min(CARD_H, workArea.height - 2 * vInset);
+        const targetW = Math.max(520, Math.min(1020, Math.round(workArea.width * 0.586)));
+        const targetH = Math.max(380, Math.min(680, Math.round(workArea.height * 0.66)));
+        const width = Math.min(targetW, workArea.width - 2 * hInset);
+        const height = Math.min(targetH, workArea.height - 2 * vInset);
 
         this._overlay.set_position(workArea.x, workArea.y);
         this._overlay.set_size(workArea.width, workArea.height);
@@ -683,24 +689,21 @@ export class XdeLauncher {
 
         const freshOpen = !this._overlay.visible;
         const animate = animationsEnabled();
-        // Capture the live transform before _clearDissolve cancels the
-        // close spring: reopening mid-dissolve blooms from exactly where
-        // the card currently is (scale/ty/overlay opacity/blur radius).
-        const blurFx = this._card.get_effect?.('dissolve-blur');
+        cancelActorMotion(this._card);
         const startOverlayOpacity = freshOpen || !animate
             ? (animate ? 0 : 255) : this._overlay.opacity;
-        const startBlur = freshOpen || !animate ? 0 : Math.max(0, blurFx?.radius ?? 0);
-        this._overlay.remove_transition('opacity');
-        this._clearDissolve(!freshOpen && animate);
+        const startBlur = freshOpen ? 4 : (this._scroll.get_effect('apps-focus')?.radius ?? 0);
+        this._gridBlur(animate ? startBlur : 0);
 
         if (freshOpen)
             this._card.opacity = 255;
+        const startScale = freshOpen || !animate ? (animate ? 1.065 : 1.0) : this._card.scale_x;
         this._overlay.opacity = startOverlayOpacity;
         for (const actor of [this._card, this._shadow]) {
             actor.set_pivot_point(0.5, 0.5);
             actor.set({
-                scale_x: 1.0,
-                scale_y: 1.0,
+                scale_x: startScale,
+                scale_y: startScale,
                 translation_y: 0,
             });
         }
@@ -712,36 +715,28 @@ export class XdeLauncher {
         this._grab.acquire(this._overlay, Shell.ActionMode.SYSTEM_MODAL);
         global.stage.set_key_focus(this._entry.clutter_text);
 
-        if (!animate) {
-            this._overlay.opacity = 255;
-            this._clearDissolve(false);
-            return;
-        }
+        if (!animate) { this._reveal(1); return; }
 
-        // Fast in-place opacity + subtle blur settle (no side/corner scaling).
-        const remaining = Math.max(0.2, (255 - startOverlayOpacity) / 255);
-        const duration = Math.max(60, Math.round(145 * remaining));
+        // The grid comes into focus before the outer bounds settle.
+        const duration = Math.max(90, 220 * (1 - startOverlayOpacity / 255));
         const card = this._card;
-        const shadow = this._shadow;
-        const overlay = this._overlay;
-        runPresetSpring(card, 'PopoverSnap', s => {
-            if (isActorAlive(overlay))
-                overlay.opacity = Math.round(startOverlayOpacity +
-                    (255 - startOverlayOpacity) * Math.min(1, Math.max(0, s) * 1.4));
-            if (blurFx && startBlur > 0) {
-                try { blurFx.radius = startBlur * Math.max(0, 1 - s); } catch { /* ignore */ }
-            }
+        runSpringTimeline(card, duration, (_, t) => {
+            const tail = (1 - t) ** 3;
+            const scale = 1 + (startScale - 1) * tail;
+            for (const actor of [card, this._shadow])
+                if (isActorAlive(actor)) actor.set_scale(scale, scale);
+            const fade = 1 - Math.max(0, 1 - t * 1.65) ** 2;
+            this._overlay.opacity = Math.round(startOverlayOpacity + (255 - startOverlayOpacity) * fade);
+            this._gridBlur(startBlur * tail);
+            this._reveal(this._overlay.opacity / 255);
         }, () => {
             if (!this._isOpen) return;
-            for (const actor of [card, shadow]) {
-                if (isActorAlive(actor))
-                    actor.set({ scale_x: 1.0, scale_y: 1.0, translation_y: 0 });
-            }
-            if (isActorAlive(overlay))
-                overlay.opacity = 255;
-            if (isActorAlive(card))
-                try { card.remove_effect_by_name('dissolve-blur'); } catch { /* ignore */ }
-        }, { durationMs: duration });
+            this._reveal(1);
+            this._gridBlur(0);
+            this._overlay.opacity = 255;
+            card.set_scale(1, 1);
+            this._shadow.set_scale(1, 1);
+        });
     }
 
     public close(animate = true): void {
@@ -758,45 +753,28 @@ export class XdeLauncher {
         this._overlay.reactive = false;
         this._grab.release();
 
-        // Fast in-place opacity + blur dissolve (no side/corner scaling).
-        const startOverlayOpacity = this._overlay.opacity;
-        const existingBlur = this._card.get_effect?.('dissolve-blur');
-        const startBlur = Math.max(0, existingBlur?.radius ?? 0);
-        this._overlay.remove_transition('opacity');
-        this._clearDissolve(true);
-
-        if (!animate || !this._overlay.visible || !animationsEnabled()) {
-            this._clearDissolve(false);
-            this._overlay.hide();
+        const card = this._card;
+        const overlay = this._overlay;
+        cancelActorMotion(card);
+        const finish = () => {
+            if (this._isOpen || !isActorAlive(overlay)) return;
+            overlay.hide();
+            this._reveal(1);
+            this._gridBlur(0);
+        };
+        if (!animate || !overlay.visible || !animationsEnabled()) {
+            finish();
             return;
         }
 
-        let blurFx = existingBlur;
-        if (!blurFx) {
-            blurFx = new Shell.BlurEffect({
-                mode: Shell.BlurMode.ACTOR,
-                radius: 0,
-                brightness: 1,
-            });
-            this._card.add_effect_with_name('dissolve-blur', blurFx);
-        }
-
-        const remaining = Math.max(0.2, startOverlayOpacity / 255);
-        const duration = Math.max(55, Math.round(125 * remaining));
-        const card = this._card;
-        const overlay = this._overlay;
-        runPresetSpring(card, 'PopoverDissolve', s => {
-            if (isActorAlive(overlay))
-                overlay.opacity = Math.round(
-                    startOverlayOpacity * (1 - Math.min(1, Math.max(0, s) * 1.25)));
-            try { blurFx.radius = startBlur + (16 - startBlur) * Math.min(1, Math.max(0, s)); }
-            catch { /* ignore */ }
-        }, () => {
-            if (!this._isOpen && isActorAlive(overlay)) {
-                overlay.hide();
-                this._clearDissolve(false);
-            }
-        }, { durationMs: duration });
+        // Unlike panel menus, Apps leaves a short defocused afterimage.
+        const opacity = overlay.opacity;
+        const blur = this._scroll.get_effect('apps-focus')?.radius ?? 0;
+        runSpringTimeline(card, Math.max(55, 155 * opacity / 255), (_, t) => {
+            this._gridBlur(blur + (12 - blur) * t);
+            overlay.opacity = Math.round(opacity * (1 - t * t));
+            this._reveal(overlay.opacity / 255);
+        }, finish);
     }
 
     public toggle(): void {

@@ -99,7 +99,9 @@ export GI_TYPELIB_PATH="$PWD/build:/usr/lib/x86_64-linux-gnu/mutter-18:/usr/lib/
 export LD_LIBRARY_PATH="$PWD/build:/usr/lib/x86_64-linux-gnu/mutter-18"
 export XDG_SESSION_TYPE=wayland GNOME_SHELL_SESSION_MODE=xde
 unset DISPLAY WAYLAND_DISPLAY
-gnome-shell --headless --wayland --no-x11 --virtual-monitor 1440x900@120 --mode=xde --unsafe-mode >"$out/shell.log" 2>&1 &
+vmon="${XDE_VIRTUAL_MONITOR:-1440x900@120}"
+vscale="${XDE_VIRTUAL_SCALE:-1.0}"
+gnome-shell --headless --wayland --no-x11 --virtual-monitor "$vmon" --mode=xde --unsafe-mode >"$out/shell.log" 2>&1 &
 pid=$!
 app_pids=()
 cleanup() {
@@ -125,6 +127,32 @@ if [[ $ready != 1 ]]; then
     echo "XDE dock did not appear within 20s; see $out/shell.log" >&2
     tail -n 40 "$out/shell.log" >&2 || true
     exit 1
+fi
+if [[ "$vscale" != "1.0" && "$vscale" != "1" ]]; then
+    python3 - "$vscale" <<'PY' || echo "Warning: failed to set virtual scale $vscale" >&2
+import subprocess, sys, re
+target_scale = float(sys.argv[1])
+st = subprocess.check_output([
+    "gdbus", "call", "--session",
+    "--dest", "org.gnome.Mutter.DisplayConfig",
+    "--object-path", "/org/gnome/Mutter/DisplayConfig",
+    "--method", "org.gnome.Mutter.DisplayConfig.GetCurrentState",
+], text=True)
+m_ser = re.search(r'\(uint32 (\d+),', st)
+m_conn = re.search(r"\(\('([^']+)',", st)
+m_mode = re.search(r"\('(\d+x\d+@[\d.]+)',", st)
+if m_ser and m_conn and m_mode:
+    ser, conn, mode = int(m_ser.group(1)), m_conn.group(1), m_mode.group(1)
+    arg = f"[(0, 0, {target_scale}, uint32 0, true, [('{conn}', '{mode}', @a{{sv}} {{}})])]"
+    subprocess.check_call([
+        "gdbus", "call", "--session",
+        "--dest", "org.gnome.Mutter.DisplayConfig",
+        "--object-path", "/org/gnome/Mutter/DisplayConfig",
+        "--method", "org.gnome.Mutter.DisplayConfig.ApplyMonitorsConfig",
+        str(ser), "1", arg, "@a{sv} {}",
+    ], stdout=subprocess.DEVNULL)
+PY
+    sleep 0.5
 fi
 
 # --- scene framework -------------------------------------------------------
@@ -203,7 +231,10 @@ window_count_js='(global.display.list_all_windows?global.display.list_all_window
 sc_desktop() {
     run 'if(!c._dock) throw Error("no XDE")' || return 1
     sleep 1
-    shot desktop
+    shot desktop || return 1
+    run 'c._desktop._selectTile("Example.txt")' || return 1
+    shot desktop-selected || return 1
+    run 'c._desktop._selectTile(null)'
 }
 # Menu buttons: 0 Apple, 1 App, 2 File, 3 Edit, 4 View, 5 Window, 6 Help
 # (topBar.ts _createdButtons push order). $1=index $2=expected label $3=shot
@@ -211,11 +242,14 @@ menu_scene() {
     local idx=$1 label=$2 name=$3 rc=0
     run "const b=c._topBar._createdButtons[$idx]; if(!b) throw Error('no menu button $idx');
          const t=b.get_first_child?.()?.text; if(t && t!=='$label') throw Error('menu $idx label is '+t+', expected $label');
-         b.menu.open()" || return 1
+         b.menu.toggle(); if(!b.menu.isOpen || b.menu.isEmpty()) throw Error('menu did not open')" || return 1
     shot "$name" || rc=1
     run "c._topBar._createdButtons[$idx].menu.close()" || true
     return $rc
 }
+sc_menu_logo()   { menu_scene 0 "" menu-logo; }
+sc_menu_app()    { menu_scene 1 Desktop menu-app; }
+sc_menu_window() { menu_scene 5 Window menu-window; }
 sc_menu()        { menu_scene 2 File menu; }
 sc_menu_edit()   { menu_scene 3 Edit menu-edit; }
 sc_menu_view()   { menu_scene 4 View menu-view; }
@@ -226,14 +260,57 @@ sc_apps() {
     shot apps || rc=1
     run 'const ids=c._launcher._navItems.map(x=>x.app.get_id());
          if(!ids.length||new Set(ids).size!==ids.length) throw Error("duplicate apps");
-         c._launcher.close(false)' || rc=1
+         const l=c._launcher;
+         l.close(true); l.open()' || rc=1
+    sleep .35
+    run 'const l=c._launcher;
+         if(!l._overlay.visible || l._overlay.opacity!==255 || l._card.scale_x!==1 ||
+            l._scroll.get_effect("apps-focus")) throw Error("Apps failed to settle");
+         l.close(true)' || rc=1
+    sleep .3
+    run 'const l=c._launcher;
+         if(l._overlay.visible || l._scroll.get_effect("apps-focus"))
+             throw Error("Apps failed to dismiss")' || rc=1
     return $rc
 }
 sc_control() {
-    run 'c._controlCenter.open(true)' || return 1
+    run 'c._controlCenter.open()' || return 1
     local rc=0
     shot control || rc=1
-    run 'c._controlCenter.close(true)' || true
+    run 'const cc=c._controlCenter;
+         const [top,mid,lower,display,sound]=cc._content.get_children().filter(a=>a.visible && a!==cc._privacyPill);
+         const [left,media]=top.get_children();
+         const rect=(a,w,h)=>{if(a.width!==w||a.height!==h) throw Error("grid "+a.width+"x"+a.height)};
+         rect(media,140,140); rect(left,140,140);
+         for(const a of left.get_children()) rect(a,140,64);
+         for(const row of [mid,lower]) for(const a of row.get_children())
+             rect(a,
+                  a.has_style_class_name("xde-cc-circle-btn")?64:140,64);
+         rect(display,292,64); rect(sound,292,64);
+         cc.close()' || rc=1
+    sleep .07
+    run 'c._controlCenter.open()' || rc=1
+    sleep .35
+    run 'const cc=c._controlCenter;
+         if(cc._content.opacity!==255 || cc._content.get_effect("xde-particle-fade"))
+             throw Error("control transition not settled");
+         cc.close()' || rc=1
+    sleep .3
+    run 'if(c._controlCenter._overlay.visible) throw Error("control overlay stuck")' || rc=1
+    return $rc
+}
+sc_particles() {
+    local rc=0
+    run 'c._controlCenter.open(true); c._controlCenter._reveal(0.58)' || return 1
+    shot control-grain || rc=1
+    run 'const cc=c._controlCenter;
+         if(!cc._content.get_effect("xde-particle-fade")) throw Error("control mask missing");
+         cc.close(true); c._launcher.open()' || return 1
+    sleep .4
+    run 'const l=c._launcher; l._overlay.opacity=148; l._reveal(0.58);
+         if(!l._scroll.get_effect("xde-particle-fade")) throw Error("apps mask missing")' || return 1
+    shot particles || rc=1
+    run 'c._launcher.close(false)' || rc=1
     return $rc
 }
 sc_control_edit() {
@@ -262,6 +339,7 @@ sc_notifications() {
 }
 sc_notifications_widgets() {
     run 'c._popovers.openNotificationCenter(true);
+         c._popovers._ncRoot.get_last_child().get_first_child().emit("clicked",1);
          let cards=0; const walk=a=>{ if(!a) return;
              if(a.has_style_class_name?.("xde-widget-card")) cards++;
              (a.get_children?.()??[]).forEach(walk); };
@@ -269,7 +347,57 @@ sc_notifications_widgets() {
          if(cards<3) throw Error("expected >=3 widget cards, found "+cards)' || return 1
     local rc=0
     shot notifications-widgets || rc=1
+    run 'c._popovers._ncRoot.get_last_child().get_first_child().emit("clicked",1)' || rc=1
     run 'c._popovers.closeNotificationCenter(true)' || true
+    return $rc
+}
+sc_notifications_live() {
+    run 'Main.notify("Calendar","Design review in 15 minutes");
+         Main.notify("Files","Export complete")' || return 1
+    sleep .4
+    run 'c._popovers.openNotificationCenter(true)' || return 1
+    local rc=0
+    shot notifications-live || rc=1
+    run 'c._popovers.closeNotificationCenter(true)' || rc=1
+    return $rc
+}
+sc_input_sources() {
+    # GNOME hides the indicator for a single source. Use the private
+    # shell's in-memory settings backend, never the login session.
+    run 'const {Gio,GLib}=imports.gi;
+         if(GLib.getenv("GSETTINGS_BACKEND")!=="memory") return "SKIP:isolated settings required";
+         const s=new Gio.Settings({schema_id:"org.gnome.desktop.input-sources"});
+         s.set_value("sources",new GLib.Variant("a(ss)",[["xkb","us"],["xkb","fr"]]))' || return $?
+    wait_js 'Main.panel.statusArea.keyboard?.visible' 5 || return 1
+    run 'const kb=Main.panel.statusArea.keyboard;
+         kb.menu.open();
+         if(!Object.values(kb._menuItems).some(i=>i._ornamentIcon.icon_name==="ornament-check-symbolic"))
+             throw Error("missing source checkmark")' || return 1
+    local rc=0
+    shot input-sources || rc=1
+    run 'Main.panel.statusArea.keyboard.menu.close()' || rc=1
+    return $rc
+}
+sc_ime() {
+    run 'const p=c._systemParity._candidatePopupRef;
+         if(!p) return "SKIP:IBus unavailable";
+         const a=p._candidateArea;
+         a.setOrientation(0);
+         a.setCandidates([],["你好","拟好","你号","霓虹","你好啊"],0,true);
+         a.updateButtons(false,0,1); a.show();
+         p._setDummyCursorGeometry(530,390,2,22); p._updateVisibility()' || return $?
+    local rc=0
+    shot ime || rc=1
+    run 'const p=c._systemParity._candidatePopupRef;
+         const a=p._candidateArea;
+         if(!p.mapped || !a.mapped) throw Error("candidate bar hidden");
+         a.setCandidates([],["你好","拟好","你号"],1,true);
+         p._setDummyCursorGeometry(1420,865,2,22); p._updateVisibility()' || rc=1
+    shot ime-edge || rc=1
+    run 'const p=c._systemParity._candidatePopupRef;
+         const [x,y]=p.get_transformed_position();
+         p._candidateArea.hide(); p._updateVisibility();
+         if(x<0 || y<0 || x+p.width>1441 || y+p.height>901) throw Error("candidate overflow")' || rc=1
     return $rc
 }
 sc_search() {
@@ -302,8 +430,16 @@ sc_window_app() {
         echo "  SKIP:no sample app (gnome-text-editor/gedit/nautilus) on PATH"
         return 2
     fi
+    if [[ ${XDE_LAMP_FIXTURE:-0} == 1 ]]; then
+        mkdir -p "$XDG_CONFIG_HOME/gtk-4.0"
+        echo '* { background-image: none; background-color: transparent; }' > "$XDG_CONFIG_HOME/gtk-4.0/gtk.css"
+    fi
+    if [[ ${XDE_GTK_FIXTURE:-0} == 1 ]]; then
+        mkdir -p "$XDG_CONFIG_HOME/gtk-4.0"
+        cp "themes/gtk/gtk4-${XDE_GTK_VARIANT:-macos27}.css" "$XDG_CONFIG_HOME/gtk-4.0/gtk.css"
+    fi
     launch_app window-app -- "$bin" >/dev/null
-    if ! wait_js "$window_count_js>0" 15; then
+    if ! wait_js "global.get_window_actors().some(a=>a.mapped && a.width>100 && a.meta_window?.get_window_type()===0)" 15; then
         echo "  $bin produced no window; see $out/window-app.log"
         return 1
     fi
@@ -315,7 +451,64 @@ sc_window_app() {
          if(!w) return "SKIP:no normal window to photograph";
          try{w.move_resize_frame(false,240,140,960,620)}catch(e){}
          w.activate(global.get_current_time())' || return $?
-    shot window-app
+    shot window-app || return 1
+    if [[ ${XDE_GTK_FIXTURE:-0} == 1 && $bin == nautilus ]]; then
+        # A Wayland client can still negotiate a different initial frame.
+        local origin
+        origin=$(probe '(()=>{const r=global.display.focus_window.get_frame_rect();return r.x+","+r.y})()') || return 1
+        # Compare the top of the
+        # sidebar with the fill below its old 4px gap, away from controls.
+        python3 - "$out/window-app.png" "$origin" <<'PYEDGE' || return 1
+from PIL import Image
+import re, sys
+x,y=map(int,re.search(r"(-?\d+),(-?\d+)",sys.argv[2]).groups())
+im = Image.open(sys.argv[1]).convert("RGB").crop((x-10,y-10,x+100,y+50))
+def delta(a,b):
+    return max(abs(x-y) for x,y in zip(im.getpixel(a),im.getpixel(b)))
+assert delta((70,5),(70,17)) > 15, "missing toolbar"
+assert delta((70,12),(70,17)) <= 4, "inset stripe above sidebar"
+assert delta((10,10),(8,8)) <= 10, "square corner"
+PYEDGE
+    fi
+    return 0
+}
+sc_lamp() {
+    run 'const w=global.display.focus_window;
+         if(!w) return "SKIP:needs window-app";
+         global._lampWindow=w; w.minimize()' || return $?
+    local rc=0
+    run 'const p=c._windowPolish, warp=[...p._activeLamps.values()][0];
+         if(!warp?.glassEffect?.set_lamp_projection) return "missing live projection";
+         warp.timeline.pause(); p._applyLampProgress(warp,0.48)' || rc=1
+    if [[ ${XDE_LAMP_FIXTURE:-0} == 1 ]]; then
+        run 'global._lampBar=new imports.gi.St.Widget({x:650,y:0,width:130,height:900,style:"background-color:#ff8800;"});
+             global.window_group.add_child(global._lampBar); const p=c._windowPolish; p._applyLampProgress([...p._activeLamps.values()][0],.481)' || rc=1
+    fi
+    if [[ $rc == 0 ]]; then shot lamp || rc=1; fi
+    if [[ ${XDE_LAMP_FIXTURE:-0} == 1 ]]; then
+        run 'global._lampBar.x=760; global._lampBar.style="background-color:#40ef60;"; const p=c._windowPolish; p._applyLampProgress([...p._activeLamps.values()][0],.482)' || rc=1
+        shot lamp-change || rc=1
+        # A stage-aligned vertical stripe must stay straight inside the
+        # narrowing window and follow both position and colour changes.
+        python3 - "$out" <<'PYLAMP' || rc=1
+from pathlib import Path
+from PIL import Image
+import sys
+for name, left, channel in [('lamp', 650, 0), ('lamp-change', 760, 1)]:
+    img = Image.open(Path(sys.argv[1]) / (name + '.png')).convert('RGB')
+    for y in (240, 420, 470):
+        for dx in (-30, 30, 90, 160):
+            rgb = img.getpixel((left + dx, y))
+            assert (rgb[channel] > rgb[2] + 60) == (0 < dx < 130), (name, dx, y, rgb)
+PYLAMP
+        run 'global._lampBar.destroy(); delete global._lampBar' || rc=1
+    fi
+    run 'const warp=[...c._windowPolish._activeLamps.values()][0];
+         warp?.timeline.start()' || rc=1
+    sleep .8
+    run 'global._lampWindow.unminimize(); delete global._lampWindow' || rc=1
+    wait_js 'global.xdeCore._windowPolish._activeLamps.size===0' 4 || rc=1
+    return $rc
 }
 green_panel_scene() {
     local option=$1 name=$2 rc=0
@@ -408,6 +601,9 @@ sc_lock() {
 }
 
 scene desktop sc_desktop
+scene menu-logo sc_menu_logo
+scene menu-app sc_menu_app
+scene menu-window sc_menu_window
 scene menu sc_menu
 scene menu-edit sc_menu_edit
 scene menu-view sc_menu_view
@@ -415,12 +611,17 @@ scene menu-help sc_menu_help
 scene apps sc_apps
 scene control sc_control
 scene control-edit sc_control_edit
+scene particles sc_particles
 scene notifications sc_notifications
 scene notifications-widgets sc_notifications_widgets
+scene notifications-live sc_notifications_live
+scene input-sources sc_input_sources
+scene ime sc_ime
 scene search sc_search
 scene dock-stack-fan sc_stack_fan
 scene dock-stack-grid sc_stack_grid
 scene window-app sc_window_app
+scene lamp sc_lamp
 scene green-panel sc_green_panel
 scene green-panel-option sc_green_panel_option
 scene qt-sample sc_qt_sample

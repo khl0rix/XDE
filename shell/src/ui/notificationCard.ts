@@ -20,6 +20,7 @@ export function styleNotification(card: any): void {
     icon.y_align = Clutter.ActorAlign.CENTER;
 
     header.add_style_class_name('xde-notice-header');
+    header.remove_child(icon);
     const iconWrap = new St.Bin({
         style_class: 'xde-notice-icon-wrap',
         y_align: Clutter.ActorAlign.CENTER,
@@ -31,7 +32,6 @@ export function styleNotification(card: any): void {
         y_align: Clutter.ActorAlign.CENTER,
         style_class: 'xde-notice-row',
     });
-    header.remove_child(icon);
     card.set_child(null);
     row.add_child(iconWrap);
     content.x_expand = true;

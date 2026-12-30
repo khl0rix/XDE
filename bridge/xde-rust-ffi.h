@@ -76,6 +76,17 @@ typedef struct {
     float tint_g;
     float tint_b;
     float tint_a;
+
+    float bevel_power;
+    float outer_lip;
+    float wide_bleed;
+    float wide_dark_glow;
+    float rim_ease;
+    float rim_glow_len;
+    float tint_max;
+    float shadow_alpha;
+    float shadow_blur;
+    float shadow_y;
 } XdeGlassMaterialConfig;
 
 typedef struct {

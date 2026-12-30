@@ -230,74 +230,44 @@ function springPanel(
     }, { durationMs: duration });
 }
 
-/** Control Center: fast in-place opacity snap/dissolve (no edge/corner scaling). */
-export function animateControlCenterOpen(actor: any, effects: any[], done?: () => void): ActiveAnimation {
-    return springPanel(actor, 'PopoverSnap', true, effects, done,
-        { closedScale: 1, durationMs: 95 });
-}
-export function animateControlCenterClose(actor: any, effects: any[], done?: () => void): ActiveAnimation {
-    return springPanel(actor, 'PopoverDissolve', false, effects, done,
-        { closedScale: 1, durationMs: 130 });
-}
+// One motion contract for the battery menu, panel controls and context menus.
+const panelIn = { closedScale: 1, durationMs: 85 };
+const panelOut = { closedScale: 1, durationMs: 185 };
 
-/** Plain popovers (battery/Wi-Fi popovers, Bluetooth card, Dock window picker). */
 export function animatePopoverOpen(actor: any, fx?: any, opts: PanelSpringOptions = {}): ActiveAnimation {
-    return springPanel(actor, 'PopoverSnap', true, [fx], undefined,
-        { closedScale: 1, durationMs: 72, ...opts });
+    return springPanel(actor, 'PopoverSnap', true, [fx], undefined, { ...panelIn, ...opts });
 }
 export function animatePopoverClose(actor: any, fx?: any, done?: () => void, opts: PanelSpringOptions = {}): ActiveAnimation {
-    return springPanel(actor, 'PopoverDissolve', false, [fx], done,
-        { closedScale: 1, durationMs: 120, ...opts });
+    return springPanel(actor, 'PopoverDissolve', false, [fx], done, { ...panelOut, ...opts });
 }
 
-/**
- * Menus (top-bar BoxPointer menus, app menus, glass context menus + submenus):
- * match the panel battery popover effect — crisp, fast in-place pure-opacity
- * snap/dissolve with ZERO corner/edge scaling.
- */
-export function animateMenuPopOpen(
-    actor: any, fx?: any, opts: PanelSpringOptions = {},
-): ActiveAnimation {
-    return springPanel(actor, 'PopoverSnap', true, [fx], undefined,
-        { startOpacity: opts.startOpacity, closedScale: 1, durationMs: 72 });
-}
-export function animateMenuPopClose(
-    actor: any, fx?: any, done?: () => void, _opts: PanelSpringOptions = {},
-): ActiveAnimation {
-    return springPanel(actor, 'PopoverDissolve', false, [fx], done,
-        { closedScale: 1, durationMs: 120 });
-}
+export const animateMenuPopOpen = animatePopoverOpen;
+export const animateMenuPopClose = animatePopoverClose;
 
-/**
- * Class C — Frameless Notification Center right-edge spring slide (zero-residual endpoint).
- * Continuously interruptible: if triggered mid-close or mid-open, resumes seamlessly from
- * the actor's live `translation_x` and `opacity` with zero positional snap!
- */
 export function animateNotificationSlideIn(actor: any, slideWidth = 370, onComplete?: () => void): ActiveAnimation {
     if (!isActorAlive(actor)) {
         onComplete?.();
         return { stop() {} };
     }
-    const baseDur = springSettleMs(springParamsFor('NotificationSlide', getAnimationSoftness()));
+    const springBaseDur = springSettleMs(springParamsFor('NotificationSlide', getAnimationSoftness()));
+    const targetDur = 340;
     const curX = Number.isFinite(actor.translation_x) ? actor.translation_x : slideWidth;
     const isMidFlight = activeByActor.has(actor);
     const startX = isMidFlight ? curX : slideWidth;
-    const startOp = isMidFlight ? actor.opacity : 0;
-    const frac = Math.max(0.28, Math.min(1.0, startX / Math.max(1, slideWidth)));
-    const dur = Math.max(95, Math.round(baseDur * Math.pow(frac, 0.72)));
+    const frac = Math.max(0.25, Math.min(1.0, startX / Math.max(1, slideWidth)));
+    const dur = Math.max(95, Math.round(targetDur * Math.pow(frac, 0.72)));
 
     actor.translation_x = startX;
-    actor.opacity = startOp;
+    actor.opacity = 255;
     return runSpringTimeline(
         actor,
         dur,
         (_elapsedMs, progress) => {
             if (!isActorAlive(actor)) return;
             const s = springValue(
-                springParamsFor('NotificationSlide', getAnimationSoftness()), progress * baseDur);
+                springParamsFor('NotificationSlide', getAnimationSoftness()), progress * springBaseDur);
             actor.translation_x = startX * (1 - s);
-            const opT = Math.min(1, progress * 3.2);
-            actor.opacity = Math.round(startOp + (255 - startOp) * opT);
+            actor.opacity = 255;
         },
         () => {
             if (isActorAlive(actor)) {
@@ -314,21 +284,22 @@ export function animateNotificationSlideOut(actor: any, slideWidth = 370, onComp
         onComplete?.();
         return { stop() {} };
     }
-    const baseDur = springSettleMs(springParamsFor('ControlCenterClose', getAnimationSoftness()));
+    const springBaseDur = springSettleMs(springParamsFor('ControlCenterClose', getAnimationSoftness()));
+    const targetDur = 250;
     const curX = Number.isFinite(actor.translation_x) ? Math.max(0, Math.min(slideWidth, actor.translation_x)) : 0;
-    const startOp = Number.isFinite(actor.opacity) ? actor.opacity : 255;
     const remFrac = Math.max(0.22, Math.min(1.0, (slideWidth - curX) / Math.max(1, slideWidth)));
-    const dur = Math.max(85, Math.round(baseDur * Math.pow(remFrac, 0.72)));
+    const dur = Math.max(80, Math.round(targetDur * Math.pow(remFrac, 0.72)));
 
+    actor.opacity = 255;
     return runSpringTimeline(
         actor,
         dur,
         (_elapsedMs, progress) => {
             if (!isActorAlive(actor)) return;
             const s = Math.max(0, Math.min(1, springValue(
-                springParamsFor('ControlCenterClose', getAnimationSoftness()), progress * baseDur)));
+                springParamsFor('ControlCenterClose', getAnimationSoftness()), progress * springBaseDur)));
             actor.translation_x = curX + (slideWidth - curX) * s;
-            actor.opacity = Math.round(startOp * (1 - s * 0.94));
+            actor.opacity = 255;
         },
         () => {
             if (isActorAlive(actor)) {

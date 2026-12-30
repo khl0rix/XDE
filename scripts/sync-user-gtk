@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Compatibility for a user build running alongside an earlier system launcher.
+# Only replace known packaged sheets. Keep their inode for live bwrap mounts.
+set -eu
+root="${XDE_GTK_CONFIG_DIR:-$HOME/.local/lib/xde-motion/config}"
+for major in 3 4; do
+    dest="${XDG_RUNTIME_DIR:?}/xde/gtk-$major.css"
+    if [[ -f "$dest" && ! -L "$dest" && -O "$dest" ]]; then
+        for variant in gtk.css light.css; do
+            source="$root/gtk-$major.0/$variant"
+            packaged="/usr/local/share/xde/config/gtk-$major.0/$variant"
+            [[ -s "$source" && -f "$packaged" ]] || continue
+            if cmp -s "$dest" "$packaged" && ! cmp -s "$dest" "$source"; then
+                cat "$source" >"$dest"
+                break
+            fi
+        done
+    fi
+    # Also refresh stale XDE-authored ~/.config/gtk-{3,4}.0/gtk.css (never touch unrelated user CSS)
+    user_css="$HOME/.config/gtk-$major.0/gtk.css"
+    source_dark="$root/gtk-$major.0/gtk.css"
+    if [[ -f "$user_css" && ! -L "$user_css" && -O "$user_css" && -s "$source_dark" ]]; then
+        if grep -q 'macOS Frosted Glass Visual Polish' "$user_css" 2>/dev/null && ! cmp -s "$user_css" "$source_dark"; then
+            cat "$source_dark" >"$user_css"
+        fi
+    fi
+done

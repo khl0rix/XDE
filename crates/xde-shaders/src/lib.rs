@@ -119,10 +119,12 @@ mod tests {
 
         let glass = get_shader(ShaderId::LiquidGlassFused);
         assert!(glass.declarations.contains("cogl_sampler1"), "LiquidGlassFused missing sharp cogl_sampler1");
+        assert!(glass.declarations.contains("cogl_sampler2"), "LiquidGlassFused missing wide cogl_sampler2");
         for field in [
             "width", "height", "blur_mix", "active_glow", "adaptive_frost",
             "carve_depth", "ior", "caustic_strength", "sub_off_x", "sub_scale_x",
-            "sharp_region_w", "pointer_active", "specular_strength",
+            "sharp_region_w", "wide_region_w", "pointer_active", "specular_strength",
+            "bevel_power", "outer_lip", "wide_bleed", "tint_max", "shadow_alpha",
         ] {
             assert!(
                 glass.declarations.contains(&format!("uniform float {field};")),
@@ -132,7 +134,8 @@ mod tests {
 
         let spot = get_shader(ShaderId::SpotlightLiquid);
         assert!(spot.declarations.contains("cogl_sampler1"), "SpotlightLiquid missing sharp cogl_sampler1");
-        for field in ["pill_cx", "pill_hw", "bubble_a_x", "bubble_d_r", "metaball_k", "active_idx"] {
+        assert!(spot.declarations.contains("cogl_sampler2"), "SpotlightLiquid missing wide cogl_sampler2");
+        for field in ["pill_cx", "pill_hw", "bubble_a_x", "bubble_d_r", "metaball_k", "active_idx", "wide_region_w", "shadow_alpha"] {
             assert!(
                 spot.declarations.contains(&format!("uniform float {field};")),
                 "SpotlightLiquid missing uniform `{field}`"

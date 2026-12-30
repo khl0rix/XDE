@@ -7,7 +7,7 @@ export const metrics = {
     "accent": "#0a74df",
     "selection": "rgba(95, 145, 208, 0.32)",
     "control": 8,
-    "menu": 14,
+    "menu": 13,
     "sidebar": 10,
     "row": 28,
     "panelOpacity": 0.68,

@@ -106,7 +106,7 @@ preferencespage > scrolledwindow > viewport > clamp > box {
 list.boxed-list,
 .card {
     background-color: rgba(0, 0, 0, 0.032);
-    border-radius: 10px;
+    border-radius: 12px;
     border: 1px solid rgba(0, 0, 0, 0.068);
     box-shadow: none;
 }
@@ -137,16 +137,15 @@ list.boxed-list > row:hover {
     background-color: rgba(0, 0, 0, 0.036);
 }
 
-/* macOS 27 unified toolbar: one definite tinted bar with a bottom hairline,
- * not floating capsule button clusters on transparency. */
+/* macOS 27 seamless unified toolbar with floating translucent capsule button clusters */
 headerbar {
     min-height: 40px;
     background-color: rgba(246, 246, 248, 0.96);
     background-image: linear-gradient(to bottom, rgba(255, 255, 255, 0.40), rgba(255, 255, 255, 0.00) 55%);
     padding-left: 10px;
     padding-right: 10px;
-    border-radius: 14px 14px 0 0;
-    box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    border-radius: 0;
+    box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.07);
     transition: background-color 160ms ease;
 }
 
@@ -161,13 +160,11 @@ headerbar windowtitle > label.title {
     font-weight: 600;
 }
 
-/* Sidebar headerbar is part of the same unified toolbar bar (same tint,
- * square inner corner where it meets the content headerbar). */
 .sidebar-pane headerbar {
     background-color: rgba(246, 246, 248, 0.96);
     background-image: linear-gradient(to bottom, rgba(255, 255, 255, 0.40), rgba(255, 255, 255, 0.00) 55%);
-    border-radius: 14px 0 0 0;
-    box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.12), inset 1px 0 0 rgba(0, 0, 0, 0.06);
+    border-radius: 0;
+    box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.07), inset 1px 0 0 rgba(0, 0, 0, 0.04);
     padding-left: 6px;
     padding-right: 6px;
 }
@@ -178,27 +175,27 @@ headerbar windowtitle > label.title {
 }
 
 .content-pane headerbar {
-    border-radius: 0 14px 0 0;
+    border-radius: 0;
 }
 
-/* Borderless toolbar buttons at rest; low-key 7px rounded rect on hover/active (macOS 27, not capsules) */
+/* macOS 27 Finder floating glass circular/capsule toolbar buttons */
 headerbar button:not(.minimize):not(.maximize):not(.close) {
-    min-height: 26px;
-    min-width: 26px;
-    padding: 0 7px;
-    border-radius: 7px;
+    min-height: 28px;
+    min-width: 28px;
+    padding: 0 9px;
+    border-radius: 9999px;
     margin: 0 1px;
-    background-color: transparent;
-    border: 1px solid transparent;
-    box-shadow: none;
+    background-color: rgba(0, 0, 0, 0.042);
+    border: 1px solid rgba(0, 0, 0, 0.08);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
     transition: background-color 140ms ease, border-color 140ms ease;
 }
 
 headerbar button.image-button:not(.minimize):not(.maximize):not(.close),
 headerbar menubutton > button:not(.minimize):not(.maximize):not(.close) {
     padding: 0;
-    min-width: 26px;
-    min-height: 26px;
+    min-width: 28px;
+    min-height: 28px;
 }
 
 .sidebar-pane headerbar button:not(.minimize):not(.maximize):not(.close),
@@ -207,24 +204,28 @@ headerbar menubutton > button:not(.minimize):not(.maximize):not(.close) {
     min-height: 24px;
     padding: 0;
     margin: 0;
+    background-color: transparent;
+    border-color: transparent;
+    box-shadow: none;
 }
 
 headerbar button:not(.minimize):not(.maximize):not(.close):hover {
     background-color: rgba(0, 0, 0, 0.088);
-    border-color: rgba(0, 0, 0, 0.072);
+    border-color: rgba(0, 0, 0, 0.11);
 }
 
 headerbar button:not(.minimize):not(.maximize):not(.close):checked,
 headerbar button:not(.minimize):not(.maximize):not(.close):active {
     background-color: rgba(0, 0, 0, 0.128);
-    border-color: rgba(0, 0, 0, 0.108);
+    border-color: rgba(0, 0, 0, 0.13);
 }
 
-/* Linked button groups (< | >, view controls): quiet rounded-rect cluster on the toolbar bar */
+/* Linked button groups (< | >, view controls): macOS 27 Finder floating pill cluster */
 headerbar .linked:not(.nautilus-pathbar) {
-    background-color: rgba(0, 0, 0, 0.048);
-    border: 1px solid rgba(0, 0, 0, 0.081);
-    border-radius: 8px;
+    background-color: rgba(0, 0, 0, 0.052);
+    border: 1px solid rgba(0, 0, 0, 0.085);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.60);
+    border-radius: 9999px;
     padding: 1px;
 }
 
@@ -236,7 +237,7 @@ headerbar .linked > menubutton > button:not(.minimize):not(.maximize):not(.close
     background-color: transparent;
     border: none;
     box-shadow: none;
-    border-radius: 6px;
+    border-radius: 9999px;
 }
 
 headerbar .linked > button:not(.minimize):not(.maximize):not(.close):hover,
@@ -251,11 +252,11 @@ headerbar .linked > menubutton > button:not(.minimize):not(.maximize):not(.close
     border: none;
 }
 
-/* macOS System Settings unified Segmented Control for ViewSwitcher (e.g., General | Power Saving) */
+/* macOS System Settings unified pill Segmented Control for ViewSwitcher */
 headerbar viewswitcher {
-    background-color: rgba(0, 0, 0, 0.048);
-    border: 1px solid rgba(0, 0, 0, 0.081);
-    border-radius: 8px;
+    background-color: rgba(0, 0, 0, 0.052);
+    border: 1px solid rgba(0, 0, 0, 0.085);
+    border-radius: 9999px;
     padding: 2px;
     min-height: 26px;
 }
@@ -264,7 +265,7 @@ headerbar viewswitcher button {
     min-height: 22px;
     padding: 0 11px;
     margin: 0;
-    border-radius: 6px;
+    border-radius: 9999px;
     background-color: transparent;
     border: none;
     box-shadow: none;
@@ -1146,14 +1147,14 @@ window.background.csd:not(.chromium):not(.popup):not(.tooltip) toolbarview > .to
 headerbar button:not(.close):not(.maximize):not(.minimize),
 headerbar menubutton > button,
 headerbar .linked > button {
-    border-radius: 7px;
+    border-radius: 9999px;
     transition: background-color 140ms ease, box-shadow 140ms ease;
 }
 
 headerbar .linked {
-    border-radius: 8px;
+    border-radius: 9999px;
     background-color: rgba(0, 0, 0, 0.056);
-    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.085);
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.085), inset 0 1px 0 rgba(255, 255, 255, 0.55);
     padding: 2px;
 }
 
@@ -1173,12 +1174,14 @@ popover.background > contents,
 popover.menu > contents,
 window.nautilus-window popover.background:not(.menu) > contents,
 window.nautilus-window popover.menu > contents {
-    border-radius: 14px;
+    border-radius: 13px;
     padding: 5px;
     background-color: rgba(250, 250, 252, 0.74);
     border: none;
     box-shadow: none;
 }
+
+window.nautilus-window .sidebar-pane row image { color: #0a74df; }
 
 
 /* Light overrides for the shared generated rules (gtk.css.in / files.css.in),

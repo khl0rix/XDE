@@ -142,13 +142,15 @@ export default class XdeCoreExtension extends Extension {
             () => this._controlCenter?.openWithEdit(),
         );
         this._luma = new LumaMonitor(this._hub);
-        this._topBar = new TopBarManager(this._hub, this._glass, this._power, {
+        this._topBar = new TopBarManager(this._hub, this._glass, {
             extensionPath: (this as any).path,
             openSpotlight: () => this._spotlight?.toggle(),
             openAppsGrid: () => this._launcher?.toggle(),
             toggleControlCenter: () => this._controlCenter?.toggle(),
             openControlCenterImmediate: () => this._controlCenter?.open(true),
             isControlCenterOpen: () => Boolean(this._controlCenter?.isOpen),
+            desktopFolder: () => this._desktop?.createFolder(),
+            desktopOpen: () => this._desktop?.openSelection(),
             onMenuOpened: (immediate) => closeAllOverlays('panelMenu', Boolean(immediate)),
             isAnyCustomOverlayOpen: () => Boolean(this._popovers?.hasOpenOverlay),
             windowAction: (win: any, action: string) =>

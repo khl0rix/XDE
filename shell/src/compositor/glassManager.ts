@@ -55,6 +55,7 @@ export function glassTintBlurMultiplier(tint: number): number {
 export class SharedBackdropGroup {
     private _capture: any | null = null;
     private _parentActor: any;
+    private _captureActor: any;
     private _glass: GlassManager;
     private _children = new Map<any, {
         effect: any;
@@ -73,16 +74,22 @@ export class SharedBackdropGroup {
     private _lastMapped = false;
     private _lastCaptureScale = 0;
 
-    constructor(glass: GlassManager, parentActor: any, blurRadius = 12.0) {
+    constructor(glass: GlassManager, parentActor: any, blurRadius = 12.0, captureActor: any = parentActor) {
         this._glass = glass;
         this._parentActor = parentActor;
+        this._captureActor = captureActor ?? parentActor;
         this._baseBlur = blurRadius;
         trackActor(parentActor);
+        try { parentActor.set_offscreen_redirect?.(0 as any); } catch { /* ignore */ }
+        if (this._captureActor !== parentActor) {
+            trackActor(this._captureActor);
+            try { this._captureActor.set_offscreen_redirect?.(0 as any); } catch { /* ignore */ }
+        }
 
         const scale = glass.scaleFactor();
         this._capture = createBackdropCapture(blurRadius, scale);
         if (this._capture) {
-            parentActor.add_effect_with_name('xde-shared-capture', this._capture);
+            this._captureActor.add_effect_with_name('xde-shared-capture', this._capture);
             const syncParent = () => this.syncAll();
             for (const sig of ['notify::allocation', 'notify::mapped']) {
                 try {
@@ -155,6 +162,9 @@ export class SharedBackdropGroup {
         const effect = createGlassEffect(tier, cornerRadius, scale, this._glass.clarityMode());
         effect.set_tint_amount?.(this._glass.effectiveTint());
         effect.set_paint_foreground?.(true);
+        // Prevent Mutter's AUTOMATIC_FOR_OPACITY from redirecting fading menus/popovers
+        // into an empty RGBA(0,0,0,0) offscreen FBO during open/close animations.
+        try { target.set_offscreen_redirect?.(0 as any); } catch { /* ignore */ }
         target.add_effect_with_name('xde-glass', effect);
 
         const signals: Array<{ obj: any; id: number }> = [];
@@ -220,6 +230,15 @@ export class SharedBackdropGroup {
         if (!isActorAlive(this._parentActor))
             return;
         const mapped = Boolean(this._parentActor.mapped);
+        if (this._captureActor !== this._parentActor && isActorAlive(this._captureActor)) {
+            this._captureActor.visible = mapped;
+            if (mapped) {
+                this._captureActor.set_position(this._parentActor.x, this._parentActor.y);
+                this._captureActor.set_size(this._parentActor.width, this._parentActor.height);
+                this._captureActor.translation_x = this._parentActor.translation_x;
+                this._captureActor.translation_y = this._parentActor.translation_y;
+            }
+        }
         if (mapped && this._pendingClarity) {
             const pending = this._pendingClarity;
             this.setClarity(pending.mode, pending.tint);
@@ -267,10 +286,10 @@ export class SharedBackdropGroup {
             }
         }
         this._syncSignals = [];
-        if (isActorAlive(this._parentActor) && this._capture) {
+        if (isActorAlive(this._captureActor) && this._capture) {
             try {
-                if (this._capture.get_actor?.() === this._parentActor)
-                    this._parentActor.remove_effect(this._capture);
+                if (this._capture.get_actor?.() === this._captureActor)
+                    this._captureActor.remove_effect(this._capture);
             } catch { /* ignore */ }
         }
         this._capture = null;
@@ -324,6 +343,55 @@ export class GlassManager {
             : this._config.current.glassTint;
     }
 
+    /** A separate sibling blurs the stage around the panel and in card gaps.
+     * Places a clean `captureAnchor` BELOW the feathered `halo` so `XdeBackdropCapture`
+     * always captures unblurred live stage pixels (for crisp edge refraction and flicker-free
+     * animations) while `halo` renders the full ambient frosted surround behind gaps. */
+    public addPanelSurround(overlay: any, root: any, fadeActor = root, blurRadius = 22): any {
+        const pad = 116;
+        const captureAnchor = new St.Widget({ reactive: false, visible: false });
+        const halo = new St.Widget({ reactive: false, visible: false });
+        try { captureAnchor.set_offscreen_redirect?.(0 as any); } catch { /* ignore */ }
+        try { halo.set_offscreen_redirect?.(0 as any); } catch { /* ignore */ }
+        overlay.insert_child_below(halo, root);
+        overlay.insert_child_below(captureAnchor, halo);
+        trackActor(captureAnchor);
+        trackActor(halo);
+        const fx = this.attach(halo, {
+            tier: MaterialTier.FrostedLiquidGlass, cornerRadius: 0,
+            paintForeground: false, blurRadiusOverride: blurRadius,
+        });
+        const sync = () => {
+            if (!isActorAlive(root)) return;
+            const mapped = Boolean(root.mapped);
+            if (isActorAlive(captureAnchor)) {
+                captureAnchor.visible = mapped;
+                if (mapped) {
+                    captureAnchor.set_position(root.x, root.y);
+                    captureAnchor.set_size(root.width, root.height);
+                    captureAnchor.translation_x = root.translation_x;
+                    captureAnchor.translation_y = root.translation_y;
+                }
+            }
+            if (!isActorAlive(halo) || !fx?.set_feather) return;
+            halo.visible = mapped && this.clarityMode() !== GlassClarityMode.Opaque;
+            if (!halo.visible) return;
+            halo.set_position(root.x - pad, root.y - pad);
+            halo.set_size(root.width + 2 * pad, root.height + 2 * pad);
+            halo.translation_x = root.translation_x;
+            halo.translation_y = root.translation_y;
+            halo.opacity = fadeActor.opacity;
+        };
+        if (fx?.set_feather)
+            fx.set_feather(pad);
+        for (const prop of ['mapped', 'allocation', 'translation-x', 'translation-y'])
+            root.connect('notify::' + prop, sync);
+        fadeActor.connect('notify::opacity', sync);
+        const unsubscribe = this._config.onChange(sync);
+        halo.connect('destroy', unsubscribe);
+        return captureAnchor;
+    }
+
     public pointerSheenEnabled(): boolean {
         return false;
     }
@@ -360,8 +428,8 @@ export class GlassManager {
         }
     }
 
-    public createSharedGroup(parentActor: any, blurRadius = 12.0): SharedBackdropGroup {
-        const grp = new SharedBackdropGroup(this, parentActor, blurRadius);
+    public createSharedGroup(parentActor: any, blurRadius = 12.0, captureActor?: any): SharedBackdropGroup {
+        const grp = new SharedBackdropGroup(this, parentActor, blurRadius, captureActor);
         grp.setClarity(this.clarityMode(), this.effectiveTint());
         this._sharedGroups.add(grp);
         parentActor.connect('destroy', () => {
@@ -432,6 +500,9 @@ export class GlassManager {
             effect.set_blur_radius(Math.max(2.0,
                 opts.blurRadiusOverride * glassTintBlurMultiplier(this.effectiveTint())));
 
+        // Prevent Mutter's AUTOMATIC_FOR_OPACITY from redirecting fading menus/popovers
+        // into an empty RGBA(0,0,0,0) offscreen FBO during open/close animations.
+        try { target.set_offscreen_redirect?.(0 as any); } catch { /* ignore */ }
         target.add_effect_with_name('xde-glass', effect);
 
         const entry: ManagedGlass = {

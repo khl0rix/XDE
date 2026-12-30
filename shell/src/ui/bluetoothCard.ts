@@ -139,7 +139,7 @@ export class BluetoothGlassCard {
         Main.uiGroup.add_child(this._card);
         this._effect = this._glass.attach(this._card, {
             tier: MaterialTier.FrostedLiquidGlass,
-            cornerRadius: 24,
+            cornerRadius: 14,
             interactivePointer: true,
         });
     }

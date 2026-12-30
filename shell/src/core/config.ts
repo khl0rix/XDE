@@ -26,7 +26,7 @@ export type WindowControlsSide = 'left' | 'right';
 export type TitlebarDoubleClickAction = 'zoom' | 'fill' | 'minimize' | 'none';
 export type GreenButtonAction = 'fullscreen' | 'zoom';
 
-const XDE_GTK_LAUNCH_BIN = '/usr/local/libexec/xde-gtk-launch';
+const XDE_GTK_LAUNCH_BIN = GLib.getenv('XDE_GTK_LAUNCH_BIN') ?? '/usr/local/libexec/xde-gtk-launch';
 
 /**
  * Spawns a native GTK3/GTK4/Libadwaita app command through XDE's private `bwrap` GTK CSS mount
@@ -317,7 +317,7 @@ export class ConfigManager {
             enableSniTray: bool('enable-sni-tray', true),
             enableMagicLamp: bool('enable-magic-lamp', true),
             magicLampDuration: int('magic-lamp-duration', metrics.lampMs),
-            windowCornerRadius: int('window-corner-radius', 14),
+            windowCornerRadius: int('window-corner-radius', 16),
             windowControlsSide,
             titlebarDoubleClickAction,
             tileMargins: bool('tile-margins', true),

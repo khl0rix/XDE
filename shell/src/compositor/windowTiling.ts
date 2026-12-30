@@ -8,7 +8,6 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { isActorAlive, trackActor } from '../core/actorSafe.js';
 import { animationsEnabled } from '../core/animationPolicy.js';
 import { ConfigManager, MaterialTier } from '../core/config.js';
-import { attachGel } from './gel.js';
 import { GlassManager } from './glassManager.js';
 import { XdeGlassContextMenu, GlassMenuEntry } from '../ui/glassMenu.js';
 import {
@@ -97,7 +96,6 @@ export class WindowTiling {
     private _lastMotionCheck = 0;
     private _radiusTimers = new Map<any, number>();
     private _greenOverlay: any = null;
-    private _greenGlyph: any = null;
     private _overlayWin: any = null;
     private _unsubConfig: (() => void) | null = null;
     private _keybindings: string[] = [];
@@ -1209,10 +1207,8 @@ export class WindowTiling {
      * Pointer events over Wayland client windows do not reliably reach the
      * shell stage, so hover/long-press on the green light needs a shell
      * actor of our own sitting exactly over it (focus window, GTK apps
-     * whose headerbar geometry the XDE theme defines). It redraws the
-     * green glass dot + expand glyph on hover, replacing the GTK button
-     * visually; clicks fall through the same press/release logic, and the
-     * maximize-notification fallback covers windows without an overlay.
+     * whose headerbar geometry the XDE theme defines). GTK alone paints
+     * the button. The shell overlay only handles pointer events.
      */
     private _buildGreenOverlay(): void {
         const overlay = new St.Widget({
@@ -1223,38 +1219,11 @@ export class WindowTiling {
             height: 23,
         });
         trackActor(overlay);
-        const dot = new St.Bin({
-            width: 14,
-            height: 14,
-            x: 4.5,
-            y: 4.5,
-        });
-        dot.set_style(
-            'border-radius: 9999px;' +
-            'background-color: rgba(40, 200, 64, 0.92);' +
-            'background-image: radial-gradient(circle at 32% 26%, rgba(255,255,255,0.65), rgba(255,255,255,0) 58%),' +
-            ' linear-gradient(to bottom, rgba(150,240,170,0.55), rgba(40,200,64,0) 55%, rgba(20,120,40,0.45));' +
-            'box-shadow: inset 0 1px 1px rgba(255,255,255,0.55), inset 0 -1px 2px rgba(10,80,30,0.35),' +
-            ' inset 0 0 0 1px rgba(30,160,60,0.55), 0 1px 2px rgba(0,0,0,0.28);');
-        this._greenGlyph = new St.Label({
-            text: '↖↘',
-            opacity: 0,
-            x_align: Clutter.ActorAlign.CENTER,
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        this._greenGlyph.set_style('font-size: 6px; font-weight: 700; color: rgba(0,60,20,0.9);');
-        dot.set_child(this._greenGlyph);
-        overlay.add_child(dot);
+        // GTK paints the traffic lights. Only intercept the zoom hit area.
         Main.layoutManager.uiGroup.add_child(overlay);
         this._greenOverlay = overlay;
-        // Gel press deformation on the green dot (the only traffic light
-        // with a shell actor; red/yellow are GTK-client-drawn and keep
-        // their CSS :active approximation). Attach before the EVENT_STOP
-        // press/release handlers below.
-        attachGel(overlay, { target: dot });
 
         overlay.connect('enter-event', (_a: any, ev: any) => {
-            if (this._greenGlyph) this._greenGlyph.opacity = 255;
             const win = this._overlayWin;
             if (win && !this._panel.isOpen && !this._press) {
                 const state = ev.get_state?.() ?? 0;
@@ -1272,7 +1241,6 @@ export class WindowTiling {
             return Clutter.EVENT_PROPAGATE;
         });
         overlay.connect('leave-event', () => {
-            if (this._greenGlyph) this._greenGlyph.opacity = 0;
             this._cancelHover();
             return Clutter.EVENT_PROPAGATE;
         });

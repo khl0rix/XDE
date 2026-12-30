@@ -67,23 +67,28 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
         let center = (b_min + b_max) * 0.5;
         let to_center = center - pos;
         let to_len = max(length(to_center), 1.0e-4);
-        let step_uv = (to_center / to_len) * vec2<f32>(u.pixel_step_x, u.pixel_step_y);
+        let step_uv = (to_center / to_len) * px_w * vec2<f32>(u.pixel_step_x, u.pixel_step_y);
         let inner_a = textureSample(src_tex, src_samp, clamp(uv + step_uv, vec2<f32>(0.0), vec2<f32>(1.0))).a;
         let content_cov = smoothstep(0.28, 0.62, min(color.a, inner_a));
 
-        // Unified dual optical perimeter rim inside the single alpha silhouette:
-        //   1) outer 1px dark hairline (fine black shadow rim)
-        //   2) inner 1px luminous white specular hairline (brighter toward top)
-        let side = clamp((pos.y - b_min.y) / max(1.0, b_max.y - b_min.y), 0.0, 1.0);
-        let outer_dark_band = 1.0 - smoothstep(0.35, 1.15, dist_in / px_w);
-        let inner_white_band = smoothstep(0.65, 1.25, dist_in / px_w)
-            * (1.0 - smoothstep(1.65, 2.35, dist_in / px_w));
-        let light = mix(1.0, 0.48, side);
-        let ink = vec3<f32>(u.border_r, u.border_g, u.border_b);
-        let dark_w = clamp(u.border_width * u.border_a * 0.95 * outer_dark_band * content_cov, 0.0, 0.48);
-        let white_w = clamp(u.border_width * u.border_a * light * inner_white_band * content_cov, 0.0, 0.48);
+        // Authentic macOS 27 Finder dual-layer window hairline (physical-pixel-anchored):
+        //  1) Outermost 1 physical px dark hairline framing the window against dark, bright & overlapping surfaces.
+        //  2) Inset 1-1.5 physical px subtle luminous inner catchlight on dark windows (subtle on light windows).
+        let dist_phys = dist_in * scale;
+        let px_unit = mix(1.0, scale, 0.25);
+        let y = clamp((pos.y - b_min.y) / max(1.0, b_max.y - b_min.y), 0.0, 1.0);
+        let luma = dot(color.rgb, vec3<f32>(0.2126, 0.7152, 0.0722)) / max(color.a, 0.001);
+        let is_light = smoothstep(0.45, 0.85, luma);
+
+        let dark_band = 1.0 - smoothstep(0.35, 1.15 * px_unit, dist_phys);
+        let dark_w = dark_band * content_cov * mix(0.46, 0.20, is_light) * clamp(u.border_a * 2.4, 0.30, 0.56);
         var rim_rgb = mix(color.rgb, vec3<f32>(0.0), dark_w);
-        rim_rgb = mix(rim_rgb, ink * color.a, white_w);
+
+        let inner_d = dist_phys - 0.88 * px_unit;
+        let light_band = smoothstep(-0.28, 0.35, inner_d) * (1.0 - smoothstep(0.65 * px_unit, 1.55 * px_unit, inner_d));
+        let light_ink = vec3<f32>(u.border_r, u.border_g, u.border_b) * (1.0 - is_light);
+        let light_w = light_band * content_cov * mix(1.0, 0.62, y) * (u.border_a * 0.78) * (1.0 - is_light * 0.72);
+        rim_rgb = mix(rim_rgb, light_ink * color.a, light_w);
         out_color = vec4<f32>(rim_rgb, color.a);
     }
 

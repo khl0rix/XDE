@@ -19,6 +19,8 @@ export interface GelOptions {
      * handler stops the press before it bubbles (launcher tiles).
      */
     eventPhase?: 'bubble' | 'capture';
+    /** Deformation amplitude multiplier (0..1, default 1.0). */
+    strength?: number;
 }
 
 const PRESS_MS = 90;
@@ -68,6 +70,7 @@ export function attachGel(actor: any, opts: GelOptions = {}): () => void {
 
     const target = opts.target ?? actor;
     const axis = opts.axis ?? 'x';
+    const strength = Math.max(0, Math.min(1.5, opts.strength ?? 1.0));
     trackActor(actor);
     trackActor(target);
 
@@ -98,7 +101,7 @@ export function attachGel(actor: any, opts: GelOptions = {}): () => void {
     const applyScale = () => {
         if (!isActorAlive(target))
             return;
-        const g = gelScale(press, axis);
+        const g = gelScale(press * strength, axis);
         target.set_scale(baseScaleX * g.x, baseScaleY * g.y);
     };
 

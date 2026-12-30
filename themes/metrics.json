@@ -1,7 +1,7 @@
 {
   "font": "Inter", "body": 13, "caption": 12, "small": 11,
   "accent": "#0a74df", "selection": "rgba(95, 145, 208, 0.32)",
-  "control": 8, "menu": 14, "sidebar": 10, "row": 28,
+  "control": 8, "menu": 13, "sidebar": 10, "row": 28,
   "panelOpacity": 0.68, "glassOpacity": 0.80, "dockOpacity": 0.66,
   "panel": 26, "cornerScale": 1.0, "lampMs": 360, "feedbackMs": 110
 }

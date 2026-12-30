@@ -79,10 +79,16 @@ xde_rounded_effect_paint_target (ClutterOffscreenEffect *effect,
         self->dirty = TRUE;
     }
 
-    /* Live actor size + physical resource scale sync for crisp HiDPI AA! */
+    /* Live actor size + physical stage-view scale sync for crisp HiDPI & fractional-scale AA! */
     ClutterActor *actor = clutter_actor_meta_get_actor (CLUTTER_ACTOR_META (effect));
+    ClutterStageView *view = clutter_paint_context_get_stage_view (paint_context);
     float scale = 1.0f;
-    if (actor) {
+    if (view) {
+        float vs = clutter_stage_view_get_scale (view);
+        if (vs >= 1.0f)
+            scale = vs;
+    }
+    if (scale <= 1.001f && actor) {
         float rs = clutter_actor_get_resource_scale (actor);
         if (rs >= 1.0f)
             scale = rs;

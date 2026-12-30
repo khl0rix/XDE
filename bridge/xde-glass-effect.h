@@ -31,4 +31,7 @@ void xde_glass_effect_set_scale_factor (XdeGlassEffect *self, float scale);
 void xde_glass_effect_set_live_input (XdeGlassEffect *self, gboolean live);
 void xde_glass_effect_invalidate_cache (XdeGlassEffect *self);
 
+void xde_glass_effect_set_lamp_projection (XdeGlassEffect *self, float k, float j, float target_x, float target_y, float target_width);
+void xde_glass_effect_set_feather (XdeGlassEffect *self, float width);
+
 G_END_DECLS

@@ -136,8 +136,10 @@ xde_shadow_effect_paint (ClutterEffect           *effect,
         float sh_b = MAX (sh_t + 2.0f, in_b + self->offset_y + self->spread);
         float sh_r_corner = MAX (0.0f, self->radius + self->spread);
         float sigma = MAX (0.75f, self->blur * 0.5f);
+        ClutterStageView *view = clutter_paint_context_get_stage_view (paint_context);
+        float vscale = view ? clutter_stage_view_get_scale (view) : 0.0f;
         float rscale = clutter_actor_get_resource_scale (actor);
-        float scale = rscale >= 1.0f ? rscale : 1.0f;
+        float scale = vscale >= 1.0f ? vscale : (rscale >= 1.0f ? rscale : 1.0f);
 
         CoglPipeline *pipe = self->pipe;
         xde_set_u1f (pipe, "quad_w", qw);

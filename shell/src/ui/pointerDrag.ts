@@ -4,6 +4,8 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 interface DragActions {
     click(): void;
     begin(): any;
+    anchor?: [number, number];
+    threshold?: number;
     drop(x: number, y: number): void;
     finish?(): void;
 }
@@ -20,6 +22,7 @@ export class PointerDrag {
     public start(source: any, event: any, actions: DragActions, root: any = global.stage): void {
         this.cancel();
         const [sx, sy] = event.get_coords();
+        const threshold = actions.threshold ?? 7;
         let ghost: any;
         let destroyed = false;
         const cleanup = () => {
@@ -42,14 +45,17 @@ export class PointerDrag {
             }
             if (type === Clutter.EventType.MOTION) {
                 const [x, y] = ev.get_coords();
-                if (!ghost && Math.hypot(x - sx, y - sy) >= 7) {
+                if (!ghost && Math.hypot(x - sx, y - sy) >= threshold) {
                     this.active = true;
                     ghost = actions.begin();
                     ghost.reactive = false;
                     ghost.opacity = 225;
                     Main.uiGroup.add_child(ghost);
                 }
-                if (ghost) ghost.set_position(Math.round(x - ghost.width / 2), Math.round(y - ghost.height / 2));
+                if (ghost) {
+                    const [ax, ay] = actions.anchor ?? [ghost.width / 2, ghost.height / 2];
+                    ghost.set_position(Math.round(x - ax), Math.round(y - ay));
+                }
                 return this.active ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE;
             }
             if (type !== Clutter.EventType.BUTTON_RELEASE || ev.get_button() !== Clutter.BUTTON_PRIMARY)
@@ -58,7 +64,7 @@ export class PointerDrag {
             const dragged = this.active;
             cleanup();
             if (dragged) actions.drop(x, y);
-            else if (Math.hypot(x - sx, y - sy) < 7) actions.click();
+            else if (Math.hypot(x - sx, y - sy) < threshold) actions.click();
             return Clutter.EVENT_STOP;
         });
         this._cancel = cleanup;

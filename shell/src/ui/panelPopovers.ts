@@ -15,6 +15,8 @@ import { isActorAlive, SafeModalGrab, trackActor } from '../core/actorSafe.js';
 import { MaterialTier, spawnManagedGtkApp } from '../core/config.js';
 import { PowerProfilesClient, PowerProfileId } from '../core/powerProfiles.js';
 import { GlassManager, SharedBackdropGroup } from '../compositor/glassManager.js';
+import { settle } from '../compositor/timing.js';
+import { animationsEnabled } from '../core/animationPolicy.js';
 import {
     animateNotificationSlideIn,
     animateNotificationSlideOut,
@@ -98,6 +100,9 @@ export class PanelPopovers {
     private _ncOverlay: any = null;
     private _ncRoot: any = null;
     private _ncList: any = null;
+    private _ncWidgets: any = null;
+    private _ncScroll: any = null;
+    private _ncClear: any = null;
     private _ncGlass: SharedBackdropGroup | null = null;
     private _ncGroups = new Map<any, any>();
     private _expanded = new WeakSet<object>();
@@ -125,8 +130,7 @@ export class PanelPopovers {
     private _sysBigLbl: any = null;
     private _sysSubLbl: any = null;
     private _sysRingCanvas: any = null;
-    private _ncDateDayLbl: any = null;
-    private _ncDateSubLbl: any = null;
+
     private _weatherInfo: any = null;
     private _weatherInfoSignalId = 0;
     private _weatherTriedAtUs = 0;
@@ -160,7 +164,7 @@ export class PanelPopovers {
             if (!isActorAlive(child)) return;
             this._glass.attach(child, {
                 tier: MaterialTier.FrostedLiquidGlass,
-                cornerRadius: 14,
+                cornerRadius: 20,
                 interactivePointer: false,
             });
         };
@@ -219,7 +223,7 @@ export class PanelPopovers {
 
         const effect = this._glass.attach(card, {
             tier: MaterialTier.FrostedLiquidGlass,
-            cornerRadius: 14,
+            cornerRadius: 15,
             interactivePointer: false,
         });
         trackActor(overlay);
@@ -280,7 +284,8 @@ export class PanelPopovers {
             const [bx] = pop.anchorBtn.get_transformed_position();
             const [bw] = pop.anchorBtn.get_transformed_size();
             const panelH = Main.panel?.height || 28;
-            const cw = pop.card.width || 260;
+            const maxW = Math.max(220, mon.width - 20);
+            const cw = Math.min(pop.card.width || 260, maxW);
             const x = Math.max(8, Math.min(mon.width - cw - 10, Math.round(bx + bw * 0.5 - cw * 0.5)));
             pop.card.set_position(x, panelH + 6);
         }
@@ -827,52 +832,66 @@ export class PanelPopovers {
         });
 
         const hdr = new St.BoxLayout({ style_class: 'xde-nc-header', x_expand: true });
-        const dateCol = new St.BoxLayout({ vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER });
-        this._ncDateDayLbl = new St.Label({ text: 'Today', style_class: 'xde-nc-weekday' });
-        this._ncDateSubLbl = new St.Label({ text: '', style_class: 'xde-nc-title' });
-        dateCol.add_child(this._ncDateDayLbl);
-        dateCol.add_child(this._ncDateSubLbl);
-        hdr.add_child(dateCol);
-        const clearBtn = new St.Button({ label: 'Clear All', style_class: 'xde-nc-clear-pill', reactive: true, y_align: Clutter.ActorAlign.CENTER });
+        hdr.add_child(new St.Label({ text: 'Notification Center', style_class: 'xde-nc-title',
+            x_expand: true, y_align: Clutter.ActorAlign.CENTER }));
+        const clearBtn = new St.Button({
+            accessible_name: 'Clear All Notifications', style_class: 'xde-nc-clear-pill',
+            child: new St.Icon({ icon_name: 'window-close-symbolic', icon_size: 12 }),
+            reactive: true, y_align: Clutter.ActorAlign.CENTER,
+        });
         clearBtn.connect('clicked', () => this._clearAllNotifications());
+        this._ncClear = clearBtn;
         hdr.add_child(clearBtn);
         this._ncRoot.add_child(hdr);
-
-        // macOS widget grid above the notifications: medium clock/calendar
-        // card spanning both columns, then weather + battery ring smalls.
-        this._ncRoot.add_child(this._buildWidgets());
-
-        const sectionHdr = new St.Label({
-            text: 'Notifications',
-            style_class: 'xde-nc-section-label',
-        });
-        this._ncRoot.add_child(sectionHdr);
 
         const scroll = new St.ScrollView({
             style_class: 'xde-nc-scroll',
             hscrollbar_policy: St.PolicyType.NEVER,
             vscrollbar_policy: St.PolicyType.AUTOMATIC,
-            y_expand: true,
+            y_expand: false,
             x_expand: true,
         });
         this._ncList = new St.BoxLayout({ vertical: true, style_class: 'xde-nc-list' });
         scroll.set_child(this._ncList);
         this._ncRoot.add_child(scroll);
 
+        this._ncScroll = scroll;
+        this._ncWidgets = this._buildWidgets();
+        this._ncWidgets.visible = false;
+        this._ncList.add_child(this._ncWidgets);
         const footer = new St.BoxLayout({ style_class: 'xde-nc-footer', x_align: Clutter.ActorAlign.CENTER });
-        const settingsBtn = new St.Button({ label: 'Notification Settings', style_class: 'xde-nc-edit-pill', reactive: true });
+        const settingsBtn = new St.Button({ label: 'Edit Widgets', style_class: 'xde-nc-edit-pill', reactive: true });
         settingsBtn.connect('clicked', () => {
+            this._ncWidgets.visible = !this._ncWidgets.visible;
+            settingsBtn.label = this._ncWidgets.visible ? 'Done' : 'Edit Widgets';
+            this._sizeNotificationList();
+            if (this._ncWidgets.visible) {
+                this._syncWidgets();
+                this._refreshWeather();
+                this._startWidgetTimer();
+                scroll.vadjustment?.set_value?.(0);
+            } else this._stopWidgetTimer();
+        });
+        const preferences = new St.Button({
+            child: new St.Icon({ icon_name: 'emblem-system-symbolic', icon_size: 13 }),
+            accessible_name: 'Notification Settings', style_class: 'xde-nc-clear-pill', reactive: true,
+        });
+        preferences.connect('clicked', () => {
             this.closeNotificationCenter();
             spawnManagedGtkApp('gnome-control-center notifications');
         });
         footer.add_child(settingsBtn);
+        footer.add_child(preferences);
         this._ncRoot.add_child(footer);
 
         this._ncOverlay.add_child(this._ncRoot);
+        try { this._ncOverlay.set_offscreen_redirect?.(0 as any); } catch { /* ignore */ }
+        const ncCaptureAnchor = this._glass.addPanelSurround(this._ncOverlay, this._ncRoot, this._ncRoot, 22);
         Main.uiGroup.add_child(this._ncOverlay);
 
-        // Capture before header text, scrollbar and children are painted.
-        this._ncGlass = this._glass.createSharedGroup(this._ncRoot, 14);
+        // Capture clean stage below surround halo before cards, header text and children paint.
+        this._ncGlass = this._glass.createSharedGroup(this._ncRoot, 14, ncCaptureAnchor);
+        this._ncGlass.attachCapsule(preferences, MaterialTier.CapsuleLiquidGlass, 13);
         this._ncGlass.attachCapsule(clearBtn, MaterialTier.CapsuleLiquidGlass, 13);
         this._ncGlass.attachCapsule(settingsBtn, MaterialTier.CapsuleLiquidGlass, 14);
         for (const card of this._widgetCards)
@@ -900,7 +919,7 @@ export class PanelPopovers {
         this._ncEmptyCard.add_child(emptyInner);
         trackActor(this._ncEmptyCard);
         this._ncList.add_child(this._ncEmptyCard);
-        this._ncGlass?.attachCapsule(this._ncEmptyCard, MaterialTier.FrostedLiquidGlass, 14);
+        this._ncGlass?.attachCapsule(this._ncEmptyCard, MaterialTier.FrostedLiquidGlass, 20);
 
         // Live sync when notifications arrive/clear while NC is open
         const tray = Main.messageTray;
@@ -964,6 +983,19 @@ export class PanelPopovers {
         }
         const activeSet = new Set(shown);
 
+        // Capture live Y positions before removing/reordering so surviving cards
+        // smoothly FLIP-slide upward when notifications above them are cleared.
+        const beforeY = new Map<any, number>();
+        if (this._ncOpen && animationsEnabled()) {
+            for (const rec of this._ncCardPool.values()) {
+                if (isActorAlive(rec.card) && rec.card.mapped && rec.card.visible) {
+                    const [, y] = rec.card.get_transformed_position();
+                    if (Number.isFinite(y))
+                        beforeY.set(rec.card, y);
+                }
+            }
+        }
+
         // 1. Remove cards for dismissed notifications only
         for (const [notif, rec] of [...this._ncCardPool.entries()]) {
             if (!activeSet.has(notif)) {
@@ -1010,7 +1042,7 @@ export class PanelPopovers {
                     trackActor(card);
                     card.connect('clicked', () => this.closeNotificationCenter());
                     this._ncList.add_child(card);
-                    this._ncGlass?.attachCapsule(card, MaterialTier.FrostedLiquidGlass, 14);
+                    this._ncGlass?.attachCapsule(card, MaterialTier.FrostedLiquidGlass, 20);
                     rec = { card, notif };
                     this._ncCardPool.set(notif, rec);
                 }
@@ -1020,6 +1052,43 @@ export class PanelPopovers {
                 }
             }
         }
+
+        this._ncClear.visible = shown.length > 0;
+        this._ncList.set_child_at_index(this._ncWidgets, 0);
+        this._sizeNotificationList();
+
+        // 4. FLIP-animate surviving notification cards smoothly into their new Y slots
+        if (beforeY.size > 0 && this._ncOpen && animationsEnabled() && isActorAlive(this._ncList)) {
+            let paintId = 0;
+            paintId = global.stage.connect('before-paint', () => {
+                if (paintId) {
+                    try { global.stage.disconnect(paintId); } catch { /* ignore */ }
+                    paintId = 0;
+                }
+                if (!this._ncOpen || !isActorAlive(this._ncList))
+                    return;
+                for (const [card, oldY] of beforeY) {
+                    if (!isActorAlive(card) || !card.mapped || !card.visible) continue;
+                    const [, nowY] = card.get_transformed_position();
+                    const deltaY = (Number.isFinite(card.translation_y) ? card.translation_y : 0) + (oldY - nowY);
+                    if (!Number.isFinite(deltaY) || Math.abs(deltaY) < 1.5) continue;
+                    card.remove_transition('translation-y');
+                    card.translation_y = deltaY;
+                    card.ease({
+                        translation_y: 0,
+                        duration: 240,
+                        mode: settle,
+                    });
+                }
+            });
+            this._ncList.queue_redraw();
+        }
+    }
+
+    private _sizeNotificationList(): void {
+        const available = Math.max(80, this._ncOverlay.height - this._ncRoot.y - 98);
+        const [, natural] = this._ncList.get_preferred_height(this._ncRoot.width);
+        this._ncScroll.height = Math.min(available, Math.ceil(natural) + 2);
     }
 
     public getNcReuseStats() {
@@ -1222,10 +1291,6 @@ export class PanelPopovers {
         } catch { /* default 24h */ }
         this._clockTimeLbl.text = clockText(now.get_hour(), now.get_minute(), use24h);
         this._clockDateLbl.text = dateLine(now.format('%A') ?? '', now.format('%B') ?? '', now.get_day_of_month());
-        if (isActorAlive(this._ncDateDayLbl))
-            this._ncDateDayLbl.text = (now.format('%A') ?? 'Today').toUpperCase();
-        if (isActorAlive(this._ncDateSubLbl))
-            this._ncDateSubLbl.text = now.format('%B %-d') ?? '';
         this._calMonthLbl.text = now.format('%B %Y') ?? '';
 
         const key = `${now.get_year()}-${now.get_month()}-${now.get_day_of_month()}`;
@@ -1394,8 +1459,10 @@ export class PanelPopovers {
         this._ncOpen = true;
         this._showWeek(0);
         this._syncWidgets();
-        this._refreshWeather();
-        this._startWidgetTimer();
+        if (this._ncWidgets.visible) {
+            this._refreshWeather();
+            this._startWidgetTimer();
+        }
         // Hide the floating toast banner visually while Notification Center is open WITHOUT
         // calling `_hideNotification()`, so transient `Main.notify()` items stay visible in NC!
         try {
@@ -1412,11 +1479,12 @@ export class PanelPopovers {
         const mon = Main.layoutManager.primaryMonitor;
         if (mon) {
             const panelH = Main.panel?.height || 28;
+            const ncW = Math.min(356, Math.max(280, mon.width - 28));
             this._ncOverlay.set_position(mon.x, mon.y);
             this._ncOverlay.set_size(mon.width, mon.height);
-            this._ncRoot.set_position(mon.width - 369, panelH + 10);
-            // Near-full-height column like macOS NC (widgets + notifications).
-            this._ncRoot.height = Math.max(420, mon.height - panelH - 20);
+            this._ncRoot.width = ncW;
+            this._ncRoot.set_position(mon.width - ncW - 13, panelH + 10);
+            this._ncRoot.height = -1;
             this._ncGlass?.syncAll();
         }
 
@@ -1487,8 +1555,7 @@ export class PanelPopovers {
         this._batProxy = null;
         this._batCanvas = null;
         this._sysRingCanvas = null;
-        this._ncDateDayLbl = null;
-        this._ncDateSubLbl = null;
+        this._ncWidgets = this._ncScroll = this._ncClear = null;
         this._batLimitLbl = null;
         const dateMenu = Main.panel?.statusArea?.dateMenu;
         if (dateMenu?.menu) {

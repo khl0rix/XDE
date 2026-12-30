@@ -18,7 +18,6 @@ import { isActorAlive, trackActor } from '../core/actorSafe.js';
 import { ConfigManager, MaterialTier, spawnManagedGtkApp, spawnManagedGtkArgv } from '../core/config.js';
 import { EventHub } from '../core/eventHub.js';
 import { GlassManager } from '../compositor/glassManager.js';
-import { attachGel } from '../compositor/gel.js';
 import { animatePopoverClose, animatePopoverOpen, cancelActorMotion } from '../compositor/motion.js';
 import { IconBounds, MinimizedSnapshot } from '../compositor/windowPolish.js';
 import { GlassMenuEntry, XdeGlassContextMenu } from './glassMenu.js';
@@ -67,9 +66,7 @@ interface StackFile extends StackFileLike {
 }
 
 interface BounceHandle {
-    clone: any;
     timeline: any;
-    origOpacity: number;
     destroyId: number;
     sourceDestroyed: boolean;
 }
@@ -348,6 +345,7 @@ export class XdeDock {
                 this._scheduleReconcile(true);
             }),
             hub.on('monitors-changed', () => {
+                this._rebuildItems();
                 this._positionDock();
                 this._setupBottomBarrier();
                 this._invalidateGlassCache();
@@ -406,7 +404,23 @@ export class XdeDock {
      */
     private _metrics() {
         const rawSource = this._resizeLiveSize ?? this._config.current.dockIconSize ?? 48;
-        const raw = Math.max(24, Math.min(96, Math.round(rawSource)));
+        let raw = Math.max(24, Math.min(96, Math.round(rawSource)));
+        const mon = Main.layoutManager?.primaryMonitor;
+        if (mon) {
+            // Keep Dock comfortably proportioned on compact heights and prevent horizontal
+            // overflow when narrow monitors hold many pinned/running icons.
+            if (mon.height > 0 && mon.height < 760)
+                raw = Math.min(raw, Math.max(28, Math.round(mon.height * 0.062)));
+            const count = this._entries.size;
+            if (mon.width > 0 && count > 0) {
+                const availW = Math.max(240, mon.width - 36);
+                const estW = count * (raw + 8) + 48;
+                if (estW > availW) {
+                    const fitted = Math.floor((availW - 48) / count) - 8;
+                    raw = Math.max(24, Math.min(raw, fitted));
+                }
+            }
+        }
         if (raw === 36 || raw === 37) {
             return {
                 s: 37,
@@ -415,7 +429,7 @@ export class XdeDock {
                 dotZoneH: 12,
                 slotW: 44,
                 mh: 10,
-                radius: 19,
+                radius: 15,
                 sepH: 42,
             };
         }
@@ -427,7 +441,7 @@ export class XdeDock {
                 dotZoneH: 14,
                 slotW: 56,
                 mh: 12,
-                radius: 22,
+                radius: 19,
                 sepH: 52,
             };
         }
@@ -436,7 +450,7 @@ export class XdeDock {
         const dotZoneH = Math.max(10, Math.round(14 * raw / 48));
         const pillH = iconZoneH + dotZoneH;
         const mh = Math.max(8, Math.round(12 * raw / 48));
-        const radius = Math.max(16, Math.round(22 * raw / 48));
+        const radius = Math.max(13, Math.round(pillH * 0.27));
         const sepH = Math.max(24, pillH - 18);
         return { s: raw, pillH, iconZoneH, dotZoneH, slotW, mh, radius, sepH };
     }
@@ -630,6 +644,10 @@ export class XdeDock {
         const m = this._metrics();
         const targets = this._magTargets(m.slotW);
         let settled = true;
+        const peak = Math.max(m.s, Math.min(128, this._config.current.dockMagnificationSize || 82));
+        const maxMagCap = this._config.current.dockMagnification
+            ? Math.max(1.8, Math.min(2.3, peak / m.s + 0.08))
+            : 1;
         for (const entry of this._entries.values()) {
             const target = targets.get(entry.key) ?? 1;
             let next: number;
@@ -639,7 +657,7 @@ export class XdeDock {
             } else {
                 const stepped = springStep(
                     { x: entry.mag, v: entry.magVel }, target, params, dt);
-                next = Math.max(1, Math.min(1.8, stepped.x));
+                next = Math.max(1, Math.min(maxMagCap, stepped.x));
                 entry.magVel = stepped.v;
                 if (Math.abs(target - next) < 0.0015 && Math.abs(entry.magVel) < 0.02) {
                     next = target;
@@ -897,7 +915,7 @@ export class XdeDock {
 
         this._pickerEffect = this._glass.attach(this._pickerCard, {
             tier: MaterialTier.FrostedLiquidGlass,
-            cornerRadius: 23,
+            cornerRadius: 14,
             interactivePointer: false,
         });
 
@@ -1635,13 +1653,6 @@ export class XdeDock {
             }
         });
 
-        // Gel press deformation on the icon itself. Magnification scales
-        // iconStage (the parent), so gel on iconWrap composes with it
-        // instead of fighting over one actor's scale; the badge and running
-        // dot stay put. Must attach before the press handler below, which
-        // returns EVENT_STOP and would starve later handlers.
-        attachGel(btn, { target: iconWrap });
-
         // Click / Middle-Click / Right-Click / Pinned Drag-Reorder
         btn.connect('button-press-event', (_a: any, ev: any) => {
             if (entry.animatingOut) return Clutter.EVENT_STOP;
@@ -1662,7 +1673,7 @@ export class XdeDock {
                 this._cancelHoverPreviewTimer();
                 this._hideTooltip();
                 this._closeWindowPicker(true);
-                this._launchBounce(entry.iconActor);
+                this._launchBounce(entry.iconStage);
                 try {
                     if (entry.app.can_open_new_window?.())
                         entry.app.open_new_window(-1);
@@ -1737,78 +1748,67 @@ export class XdeDock {
         return entry;
     }
 
-    /** Reverted to previous crisp macOS double-hop launch bounce (18px -> 0 -> 9px -> 0, 520ms). */
-    private _launchBounce(iconActor: any): void {
-        if (!this._config.current.dockAnimateOpening || !animationsEnabled() || !isActorAlive(iconActor) || !iconActor.mapped)
+    /**
+     * macOS-authentic Dock launch bounce: animates `iconStage.translation_y` directly
+     * (no Clutter.Clone size freeze or opacity-0 glitch; composes cleanly with live
+     * hover magnification and lifts the badge together with the icon).
+     * Two smooth gravity-parabola hops (~22px -> 0 -> ~12px -> 0, 740ms).
+     */
+    private _launchBounce(targetActor: any): void {
+        if (!this._config.current.dockAnimateOpening || !animationsEnabled() || !isActorAlive(targetActor) || !targetActor.mapped)
             return;
-        this._cleanupBounce(iconActor);
+        this._cleanupBounce(targetActor);
 
-        const [stageX, stageY] = iconActor.get_transformed_position();
-        const [width, height] = iconActor.get_transformed_size();
-        if (!Number.isFinite(stageX) || !Number.isFinite(stageY) || width <= 0 || height <= 0)
-            return;
+        const iconSize = this._metrics().s;
+        const hop1H = Math.max(18, Math.min(28, Math.round(iconSize * 0.44)));
+        const hop2H = Math.round(hop1H * 0.52);
+        const hop1Ms = 420;
+        const totalMs = 740;
 
-        const clone = new Clutter.Clone({
-            source: iconActor,
-            x: stageX,
-            y: stageY,
-            width,
-            height,
-            reactive: false,
-        });
-        trackActor(clone);
-
-        const timeline = new Clutter.Timeline({ actor: clone, duration: 520 });
+        const timeline = new Clutter.Timeline({ actor: targetActor, duration: totalMs });
         const handle: BounceHandle = {
-            clone,
             timeline,
-            origOpacity: iconActor.opacity,
             destroyId: 0,
             sourceDestroyed: false,
         };
-        const finish = () => this._cleanupBounce(iconActor);
-        handle.destroyId = iconActor.connect('destroy', () => {
+        const finish = () => this._cleanupBounce(targetActor);
+        handle.destroyId = targetActor.connect('destroy', () => {
             handle.sourceDestroyed = true;
             finish();
         });
-        this._activeBounces.set(iconActor, handle);
-        Main.uiGroup.add_child(clone);
-        iconActor.opacity = 0;
+        this._activeBounces.set(targetActor, handle);
 
         timeline.connect('new-frame', (_t: any, elapsed: number) => {
-            if (handle.sourceDestroyed || !isActorAlive(iconActor) || !isActorAlive(clone))
+            if (handle.sourceDestroyed || !isActorAlive(targetActor))
                 return;
-            const [x, y] = iconActor.get_transformed_position();
-            if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-            clone.translation_x = x - stageX;
             let lift: number;
-            if (elapsed < 150)
-                lift = 18 * (1 - Math.pow(1 - elapsed / 150, 2));
-            else if (elapsed < 295)
-                lift = 18 * (1 - Math.pow((elapsed - 150) / 145, 2));
-            else if (elapsed < 405)
-                lift = 9 * (1 - Math.pow(1 - (elapsed - 295) / 110, 2));
-            else
-                lift = 9 * (1 - Math.pow(Math.min(1, (elapsed - 405) / 115), 2));
-            clone.translation_y = y - stageY - lift;
+            if (elapsed < hop1Ms) {
+                const u = elapsed / hop1Ms;
+                lift = hop1H * 4 * u * (1 - u);
+            } else {
+                const u = Math.min(1, (elapsed - hop1Ms) / (totalMs - hop1Ms));
+                lift = hop2H * 4 * u * (1 - u);
+            }
+            targetActor.translation_y = -lift;
+            targetActor.queue_redraw();
         });
         timeline.connect('stopped', finish);
         timeline.start();
     }
 
-    private _cleanupBounce(iconActor: any): void {
-        const handle = this._activeBounces.get(iconActor);
+    private _cleanupBounce(targetActor: any): void {
+        const handle = this._activeBounces.get(targetActor);
         if (!handle) return;
-        this._activeBounces.delete(iconActor);
+        this._activeBounces.delete(targetActor);
         try {
-            if (handle.destroyId && !handle.sourceDestroyed && isActorAlive(iconActor))
-                iconActor.disconnect(handle.destroyId);
+            if (handle.destroyId && !handle.sourceDestroyed && isActorAlive(targetActor))
+                targetActor.disconnect(handle.destroyId);
         } catch { /* ignore */ }
         try { handle.timeline.stop(); } catch { /* ignore */ }
-        if (isActorAlive(handle.clone))
-            handle.clone.destroy();
-        if (!handle.sourceDestroyed && isActorAlive(iconActor))
-            iconActor.opacity = handle.origOpacity;
+        if (!handle.sourceDestroyed && isActorAlive(targetActor)) {
+            targetActor.translation_y = 0;
+            targetActor.queue_redraw();
+        }
     }
 
     private _captureBeforeX(): Map<string, number> {
@@ -1854,14 +1854,15 @@ export class XdeDock {
             for (const btn of appears) {
                 if (!isActorAlive(btn)) continue;
                 btn.remove_all_transitions();
-                btn.set_pivot_point(0.5, 1.0);
-                btn.set({ scale_x: 0.16, scale_y: 0.16, translation_y: 16, opacity: 0 });
+                // macOS-authentic center-origin scale-in (matching 60fps capture: no bottom slide).
+                btn.set_pivot_point(0.5, 0.5);
+                btn.set({ scale_x: 0.2, scale_y: 0.2, translation_y: 0, opacity: 0 });
                 btn.ease({
                     scale_x: 1.0,
                     scale_y: 1.0,
                     translation_y: 0,
                     opacity: 255,
-                    duration: 250,
+                    duration: 240,
                     mode: settle,
                 });
             }
@@ -1898,7 +1899,7 @@ export class XdeDock {
         entry.animatingOut = true;
         this._entries.delete(entry.key);
         this._appButtons.delete(entry.key);
-        this._cleanupBounce(entry.iconActor);
+        this._cleanupBounce(entry.iconStage);
 
         if (!animationsEnabled() || !isActorAlive(entry.btn) || !entry.btn.mapped || Main.overview.animationInProgress) {
             if (isActorAlive(entry.btn)) entry.btn.destroy();
@@ -1927,11 +1928,11 @@ export class XdeDock {
             return;
         }
         this._removingActors.add(btn);
-        btn.set_pivot_point(0.5, 1.0);
+        btn.set_pivot_point(0.5, 0.5);
         btn.ease({
-            scale_x: 0.12,
-            scale_y: 0.12,
-            translation_y: 12,
+            scale_x: 0.15,
+            scale_y: 0.15,
+            translation_y: 0,
             opacity: 0,
             duration: 150,
             mode: Clutter.AnimationMode.EASE_IN_CUBIC,
@@ -1963,7 +1964,7 @@ export class XdeDock {
             this._itemsBox.height = m.pillH;
 
         for (const entry of [...this._entries.values()]) {
-            this._cleanupBounce(entry.iconActor);
+            this._cleanupBounce(entry.iconStage);
             if (isActorAlive(entry.btn)) entry.btn.destroy();
         }
         this._entries.clear();
@@ -2323,7 +2324,7 @@ export class XdeDock {
         if (wins.length === 0) {
             this._closeWindowPicker(true);
             this._ctxMenu?.close(true);
-            this._launchBounce(entry.iconActor);
+            this._launchBounce(entry.iconStage);
             try {
                 if (app.state === Shell.AppState.RUNNING && app.can_open_new_window?.()) {
                     app.open_new_window(-1);

@@ -138,14 +138,26 @@ export class XdeGlassContextMenu {
         }
     }
 
-    private _closeSubmenu(): void {
+    private _closeSubmenu(animate = false): void {
         this._cancelSubTimer();
+        const wasOpen = this._subOpen;
         this._subOpen = false;
-        if (isActorAlive(this._subCard)) {
-            cancelActorMotion(this._subCard);
-            this._subCard.visible = false;
-            this._subCard.destroy_all_children();
+        if (!isActorAlive(this._subCard)) return;
+        if (animate && wasOpen && this._subCard.visible) {
+            this._subCard.reactive = false;
+            animateMenuPopClose(this._subCard, this._subEffect, () => {
+                if (!this._subOpen && isActorAlive(this._subCard)) {
+                    this._subCard.visible = false;
+                    this._subCard.opacity = 255;
+                    this._subCard.destroy_all_children();
+                }
+            });
+            return;
         }
+        cancelActorMotion(this._subCard);
+        this._subCard.visible = false;
+        this._subCard.opacity = 255;
+        this._subCard.destroy_all_children();
     }
 
     private _populateCard(targetCard: any, entries: GlassMenuEntry[], allowSubmenu: boolean): void {
@@ -318,7 +330,9 @@ export class XdeGlassContextMenu {
                 btn.connect('button-press-event', (_b: any, ev: any) => {
                     if (ev.get_button() !== Clutter.BUTTON_PRIMARY)
                         return Clutter.EVENT_PROPAGATE;
-                    this.close(true);
+                    // Smooth 120ms macOS in-place dissolve on item activation
+                    // (grab + reactivity release synchronously inside close(false)).
+                    this.close(false);
                     try { entry.onActivate(); } catch { /* ignore */ }
                     return Clutter.EVENT_STOP;
                 });
@@ -351,10 +365,10 @@ export class XdeGlassContextMenu {
         const sy = Math.max(mon.y + topPad, Math.min(mon.y + mon.height - subH - 8, Math.round(ry - 5)));
 
         this._subCard.set_position(sx - mon.x, sy - mon.y);
+        this._subCard.reactive = true;
         this._subCard.visible = true;
         this._subOpen = true;
         this._subEffect?.invalidate_cache?.();
-        // Match panel battery popover appear animation (in-place opacity snap, no edge zoom).
         animateMenuPopOpen(this._subCard, this._subEffect);
     }
 
@@ -427,7 +441,7 @@ export class XdeGlassContextMenu {
     }
 
     public close(immediate = false): void {
-        this._closeSubmenu();
+        this._closeSubmenu(!immediate);
         if (!this._isOpen) {
             this._grab.release();
             if (immediate && isActorAlive(this._overlay)) {

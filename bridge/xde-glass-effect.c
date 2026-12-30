@@ -10,6 +10,8 @@ struct _XdeGlassEffect {
     /* Continuous tint slider override (macOS 27 Appearance > Liquid Glass):
      * -1 = unset, use the preset tint from preset_with_clarity; 0..1 = user amount. */
     float tint_amount;
+    gboolean has_blur_override;
+    float blur_radius_override;
     float corner_radius;
     gboolean corners_top;
     gboolean corners_bottom;
@@ -21,6 +23,8 @@ struct _XdeGlassEffect {
     float scale_factor;
     gboolean paint_foreground;
 
+    float lamp_k, lamp_j, target_x, target_y, target_width;
+    float feather;
     float clip_x;
     float clip_y;
     float clip_w;
@@ -42,21 +46,65 @@ struct _XdeGlassEffect {
 
 G_DEFINE_FINAL_TYPE (XdeGlassEffect, xde_glass_effect, CLUTTER_TYPE_EFFECT)
 
+static float
+compute_glass_shadow_pad (const XdeGlassEffect *self)
+{
+    if (self->clip_w >= 0.0f && self->clip_h >= 0.0f)
+        return 0.0f;
+    if (self->feather > 0.0f)
+        return 0.0f;
+    if (!self->corners_top && !self->corners_bottom)
+        return 0.0f;
+    if (self->mat.shadow_alpha <= 0.001f || self->opacity_factor <= 0.001f)
+        return 0.0f;
+    return ceilf (self->mat.shadow_blur * 2.4f + fabsf (self->mat.shadow_y) + 6.0f);
+}
+
+static gboolean
+xde_glass_effect_modify_paint_volume (ClutterEffect      *effect,
+                                      ClutterPaintVolume *volume)
+{
+    XdeGlassEffect *self = XDE_GLASS_EFFECT (effect);
+    float p = compute_glass_shadow_pad (self);
+    if (p <= 0.5f)
+        return TRUE;
+
+    graphene_point3d_t origin;
+    clutter_paint_volume_get_origin (volume, &origin);
+    float w = clutter_paint_volume_get_width (volume);
+    float h = clutter_paint_volume_get_height (volume);
+
+    origin.x -= p;
+    origin.y -= p;
+    clutter_paint_volume_set_origin (volume, &origin);
+    clutter_paint_volume_set_width (volume, w + 2.0f * p);
+    clutter_paint_volume_set_height (volume, h + 2.0f * p);
+    return TRUE;
+}
+
 static void
 update_fused_uniforms (XdeGlassEffect *self, CoglPipeline *pipe,
                        float bw, float bh,
+                       float eff_scale,
                        float blur_rw, float blur_rh,
                        float sharp_rw, float sharp_rh,
+                       float wide_rw, float wide_rh,
                        float sub_ox, float sub_oy,
                        float sub_sx, float sub_sy,
                        float paint_opacity)
 {
     const XdeGlassMaterialConfig *m = &self->mat;
-    float sc = MAX (1.0f, self->scale_factor);
-    /* Uniform coordinate space: ALL pixel metrics scaled consistently by `sc` */
+    float sc = MAX (1.0f, eff_scale);
+    /* Uniform coordinate space: ALL pixel metrics scaled consistently by live physical `sc` */
     float sw = bw * sc;
     float sh = bh * sc;
 
+    xde_set_u1f (pipe, "feather", self->feather * sc);
+    xde_set_u1f (pipe, "lamp_k", self->lamp_k);
+    xde_set_u1f (pipe, "lamp_j", self->lamp_j);
+    xde_set_u1f (pipe, "target_x", self->target_x);
+    xde_set_u1f (pipe, "target_y", self->target_y);
+    xde_set_u1f (pipe, "target_width", self->target_width);
     xde_set_u1f (pipe, "width", sw);
     xde_set_u1f (pipe, "height", sh);
     xde_set_u1f (pipe, "clip_left", self->clip_x * sc);
@@ -71,6 +119,8 @@ update_fused_uniforms (XdeGlassEffect *self, CoglPipeline *pipe,
     xde_set_u1f (pipe, "region_h", blur_rh);
     xde_set_u1f (pipe, "sharp_region_w", sharp_rw);
     xde_set_u1f (pipe, "sharp_region_h", sharp_rh);
+    xde_set_u1f (pipe, "wide_region_w", wide_rw);
+    xde_set_u1f (pipe, "wide_region_h", wide_rh);
     xde_set_u1f (pipe, "sub_off_x", sub_ox);
     xde_set_u1f (pipe, "sub_off_y", sub_oy);
     xde_set_u1f (pipe, "sub_scale_x", sub_sx);
@@ -100,6 +150,17 @@ update_fused_uniforms (XdeGlassEffect *self, CoglPipeline *pipe,
     xde_set_u1f (pipe, "backdrop_zoom", m->backdrop_zoom);
     xde_set_u1f (pipe, "ior", m->ior);
     xde_set_u1f (pipe, "caustic_strength", m->caustic_strength);
+    xde_set_u1f (pipe, "bevel_power", m->bevel_power);
+    xde_set_u1f (pipe, "outer_lip", m->outer_lip);
+
+    xde_set_u1f (pipe, "wide_bleed", m->wide_bleed);
+    xde_set_u1f (pipe, "wide_dark_glow", m->wide_dark_glow);
+    xde_set_u1f (pipe, "rim_ease", m->rim_ease);
+    xde_set_u1f (pipe, "rim_glow_len", m->rim_glow_len);
+    xde_set_u1f (pipe, "tint_max", m->tint_max);
+    xde_set_u1f (pipe, "shadow_alpha", m->shadow_alpha);
+    xde_set_u1f (pipe, "shadow_blur", m->shadow_blur * sc);
+    xde_set_u1f (pipe, "shadow_y", m->shadow_y * sc);
 
     xde_set_u1f (pipe, "gloss", m->gloss);
     xde_set_u1f (pipe, "specular_strength", m->specular_strength);
@@ -119,6 +180,7 @@ update_fused_uniforms (XdeGlassEffect *self, CoglPipeline *pipe,
     xde_set_u1f (pipe, "pointer_x", self->pointer_x * sc);
     xde_set_u1f (pipe, "pointer_y", self->pointer_y * sc);
     xde_set_u1f (pipe, "pointer_active", self->pointer_active);
+    xde_set_u1f (pipe, "pad_a", 0.0f);
 
     CoglColor paint_color;
     cogl_color_init_from_4f (&paint_color, paint_opacity, paint_opacity, paint_opacity, paint_opacity);
@@ -183,42 +245,57 @@ xde_glass_effect_paint (ClutterEffect           *effect,
 
     /* Fast path: sample directly from parent's shared XdeBackdropCapture (0 extra blits, 0 extra FBOs!) */
     if (self->shared_capture) {
-        CoglTexture *blur_tex = NULL, *sharp_tex = NULL;
-        float blur_rw = 1.0f, blur_rh = 1.0f, sharp_rw = 1.0f, sharp_rh = 1.0f;
-        int cap_rx = 0, cap_ry = 0, cap_pw = 1, cap_ph = 1;
+        CoglTexture *blur_tex = NULL, *sharp_tex = NULL, *wide_tex = NULL;
+        CoglFramebuffer *cap_source_fb = NULL;
+        float cap_scale = 1.0f;
+        float blur_rw = 1.0f, blur_rh = 1.0f, sharp_rw = 1.0f, sharp_rh = 1.0f, wide_rw = 1.0f, wide_rh = 1.0f;
+        int cap_rx = 0, cap_ry = 0, cap_pw = 1, cap_ph = 1, cap_pad_x = 0, cap_pad_y = 0;
         if (xde_backdrop_capture_peek_textures (self->shared_capture,
                                                 &blur_tex, &blur_rw, &blur_rh,
                                                 &sharp_tex, &sharp_rw, &sharp_rh,
-                                                &cap_rx, &cap_ry, &cap_pw, &cap_ph)) {
+                                                &wide_tex, &wide_rw, &wide_rh,
+                                                &cap_rx, &cap_ry, &cap_pw, &cap_ph,
+                                                &cap_pad_x, &cap_pad_y,
+                                                &cap_source_fb, &cap_scale)) {
             float sc = MAX (1.0f, self->scale_factor);
-            float sub_ox = (self->shared_off_x * sc) / (float) MAX (1, cap_pw);
-            float sub_oy = (self->shared_off_y * sc) / (float) MAX (1, cap_ph);
-            float sub_sx = (bw * sc) / (float) MAX (1, cap_pw);
-            float sub_sy = (bh * sc) / (float) MAX (1, cap_ph);
+            float eff_sc = cap_scale > 0.0f ? cap_scale : sc;
+            float sub_ox = (self->shared_off_x * eff_sc + (float) cap_pad_x) / (float) MAX (1, cap_pw);
+            float sub_oy = (self->shared_off_y * eff_sc + (float) cap_pad_y) / (float) MAX (1, cap_ph);
+            float sub_sx = (bw * eff_sc) / (float) MAX (1, cap_pw);
+            float sub_sy = (bh * eff_sc) / (float) MAX (1, cap_ph);
 
             ClutterStageView *view = clutter_paint_context_get_stage_view (paint_context);
             XdeBlitGeometry my_geom;
-            /* The screenshot target may differ from the stage view. Both the
-             * parent and the child must use the same framebuffer coordinates. */
+            /* Only subtract `cap_rx/cap_ry` from `xde_compute_blit_geometry(source_fb, ...)` when
+             * `source_fb` is the SAME framebuffer `XdeBackdropCapture` captured from! Inside an
+             * offscreen effect (e.g. Control Center `ParticleMask` during open/close fade),
+             * `source_fb` is a local offscreen FBO whose coordinates start at (0,0) instead of
+             * stage pixels — projecting stage vertices into `view` keeps refraction live 1:1. */
+            gboolean same_fb = (cap_source_fb != NULL && source_fb == cap_source_fb);
             if (self->clip_w >= 0 && self->clip_h >= 0) {
-                /* Warp captures are source-sized siblings on the stage. The
-                 * foreground is inside a different, padded framebuffer. */
-                sub_ox = sub_oy = 0.0f;
-                sub_sx = sub_sy = 1.0f;
-            } else if (xde_compute_blit_geometry (source_fb, bw, bh, &my_geom)) {
+                /* The clone lives in a padded offscreen framebuffer. Preserve
+                 * the stage-relative offset supplied by SharedBackdropGroup. */
+                if (view) {
+                    float ratio = clutter_stage_view_get_scale (view) / sc;
+                    sub_ox = (self->shared_off_x * sc * ratio + (float) cap_pad_x) / (float) MAX (1, cap_pw);
+                    sub_oy = (self->shared_off_y * sc * ratio + (float) cap_pad_y) / (float) MAX (1, cap_ph);
+                    sub_sx = (bw * sc * ratio) / (float) MAX (1, cap_pw);
+                    sub_sy = (bh * sc * ratio) / (float) MAX (1, cap_ph);
+                }
+            } else if (same_fb && xde_compute_blit_geometry (source_fb, bw, bh, &my_geom)) {
                 sub_ox = (float) (my_geom.raw_x - cap_rx) / (float) MAX (1, cap_pw);
                 sub_oy = (float) (my_geom.raw_y - cap_ry) / (float) MAX (1, cap_ph);
                 sub_sx = (float) my_geom.phys_w / (float) MAX (1, cap_pw);
                 sub_sy = (float) my_geom.phys_h / (float) MAX (1, cap_ph);
-            } else if (view) {
-                /* Inside an offscreen-redirected parent (e.g. Control Center blur-morph open):
-                 * project stage-space actor vertices into view framebuffer pixel coordinates! */
+            } else if (view && clutter_stage_view_get_framebuffer (view) == cap_source_fb) {
+                /* Inside an offscreen-redirected parent (e.g. Control Center particleFade open/close):
+                 * project live stage-space actor vertices into the stage view's framebuffer pixels! */
                 graphene_point3d_t verts[4];
                 clutter_actor_get_abs_allocation_vertices (actor, verts);
                 MtkRectangle vlayout;
                 clutter_stage_view_get_layout (view, &vlayout);
                 float vscale = clutter_stage_view_get_scale (view);
-                if (vscale <= 0.0f) vscale = sc;
+                if (vscale <= 0.0f) vscale = eff_sc;
                 float min_x = verts[0].x, max_x = verts[0].x;
                 float min_y = verts[0].y, max_y = verts[0].y;
                 for (int i = 1; i < 4; i++) {
@@ -237,22 +314,37 @@ xde_glass_effect_paint (ClutterEffect           *effect,
                 sub_sy = ph_f / (float) MAX (1, cap_ph);
             }
 
+            /* When painting into an ancestor ClutterOffscreenEffect FBO (e.g. ParticleMask),
+             * the ancestor applies its opacity once when compositing the offscreen target;
+             * keep child glass opacity at the actor's own opacity to avoid p^2 double-fade. */
+            float tile_alpha = same_fb ? paint_alpha : ((float) clutter_actor_get_opacity (actor) / 255.0f);
+
             if (!self->output_pipe || self->pipe_ctx != ctx) {
                 g_clear_object (&self->output_pipe);
                 self->pipe_ctx = ctx;
-                self->output_pipe = xde_make_pipe (ctx, blur_tex, sharp_tex,
-                                                   XDE_SHADER_LIQUID_GLASS_FUSED, FALSE);
+                self->output_pipe = xde_make_pipe3 (ctx, blur_tex, sharp_tex, wide_tex,
+                                                    XDE_SHADER_LIQUID_GLASS_FUSED, FALSE);
             } else {
                 cogl_pipeline_set_layer_texture (self->output_pipe, 0, blur_tex);
                 cogl_pipeline_set_layer_texture (self->output_pipe, 1, sharp_tex);
+                cogl_pipeline_set_layer_texture (self->output_pipe, 2, wide_tex);
             }
 
-            update_fused_uniforms (self, self->output_pipe, bw, bh,
-                                   blur_rw, blur_rh, sharp_rw, sharp_rh,
-                                   sub_ox, sub_oy, sub_sx, sub_sy, paint_alpha);
+            float uniform_scale = (view && clutter_stage_view_get_scale (view) >= 1.0f)
+                ? clutter_stage_view_get_scale (view)
+                : eff_sc;
+            update_fused_uniforms (self, self->output_pipe, bw, bh, uniform_scale,
+                                   blur_rw, blur_rh, sharp_rw, sharp_rh, wide_rw, wide_rh,
+                                   sub_ox, sub_oy, sub_sx, sub_sy, tile_alpha);
 
+            float spad = compute_glass_shadow_pad (self);
+            ClutterActorBox draw_box = { -spad, -spad, bw + spad, bh + spad };
+            float u1 = -spad / bw;
+            float v1 = -spad / bh;
+            float u2 = 1.0f + spad / bw;
+            float v2 = 1.0f + spad / bh;
             ClutterPaintNode *out = clutter_pipeline_node_new (self->output_pipe);
-            clutter_paint_node_add_texture_rectangle (out, &local_box, 0.0f, 0.0f, 1.0f, 1.0f);
+            clutter_paint_node_add_texture_rectangle (out, &draw_box, u1, v1, u2, v2);
             clutter_paint_node_paint (out, paint_context);
             clutter_paint_node_unref (out);
         }
@@ -261,14 +353,23 @@ xde_glass_effect_paint (ClutterEffect           *effect,
     }
 
     /* Standalone hardware VRAM-to-VRAM cogl_framebuffer_blit + pure offscreen Kawase */
+    ClutterStageView *view = clutter_paint_context_get_stage_view (paint_context);
+    float vscale = (view && clutter_stage_view_get_scale (view) >= 1.0f)
+        ? clutter_stage_view_get_scale (view)
+        : 0.0f;
+    float rscale = clutter_actor_get_resource_scale (actor);
+    float phys_scale = vscale >= 1.0f ? vscale : MAX (MAX (1.0f, self->scale_factor), MAX (1.0f, rscale));
+    gboolean use_pad = !(self->clip_w >= 0.0f && self->clip_h >= 0.0f) && self->feather <= 0.0f;
+    int pad_px = use_pad ? (int) roundf (16.0f * phys_scale) : 0;
+
     XdeBlitGeometry geom;
-    if (!xde_compute_blit_geometry (source_fb, bw, bh, &geom)) {
+    float sub_ox = 0.0f, sub_oy = 0.0f, sub_sx = 1.0f, sub_sy = 1.0f;
+    if (!xde_compute_blit_geometry_padded (source_fb, bw, bh, pad_px, &geom,
+                                           &sub_ox, &sub_oy, &sub_sx, &sub_sy, NULL, NULL)) {
         emit_foreground (self, actor, paint_context);
         return;
     }
 
-    float rscale = clutter_actor_get_resource_scale (actor);
-    float phys_scale = MAX (MAX (1.0f, self->scale_factor), MAX (1.0f, rscale));
     XdeKawaseConfig kcfg = xde_kawase_compute (self->mat.blur_radius * phys_scale);
 
     /* When live_input is paused (e.g. during Reveal Desktop push-away), reuse valid cached pyramid
@@ -289,27 +390,37 @@ xde_glass_effect_paint (ClutterEffect           *effect,
     }
 
     XdeFboTarget *blur_rt = xde_pyramid_blurred_target (&self->pyr);
+    XdeFboTarget *wide_rt = xde_pyramid_wide_target (&self->pyr);
     if (!self->output_pipe || self->pipe_ctx != ctx) {
         g_clear_object (&self->output_pipe);
         self->pipe_ctx = ctx;
-        self->output_pipe = xde_make_pipe (ctx, blur_rt->texture, self->pyr.down[0].texture,
-                                           XDE_SHADER_LIQUID_GLASS_FUSED, FALSE);
+        self->output_pipe = xde_make_pipe3 (ctx, blur_rt->texture, self->pyr.down[0].texture, wide_rt->texture,
+                                            XDE_SHADER_LIQUID_GLASS_FUSED, FALSE);
     } else {
         cogl_pipeline_set_layer_texture (self->output_pipe, 0, blur_rt->texture);
         cogl_pipeline_set_layer_texture (self->output_pipe, 1, self->pyr.down[0].texture);
+        cogl_pipeline_set_layer_texture (self->output_pipe, 2, wide_rt->texture);
     }
 
     float blur_rw = (float) blur_rt->used_w / (float) MAX (1, blur_rt->width);
     float blur_rh = (float) blur_rt->used_h / (float) MAX (1, blur_rt->height);
     float sharp_rw = (float) self->pyr.down[0].used_w / (float) MAX (1, self->pyr.down[0].width);
     float sharp_rh = (float) self->pyr.down[0].used_h / (float) MAX (1, self->pyr.down[0].height);
+    float wide_rw = (float) wide_rt->used_w / (float) MAX (1, wide_rt->width);
+    float wide_rh = (float) wide_rt->used_h / (float) MAX (1, wide_rt->height);
 
-    update_fused_uniforms (self, self->output_pipe, bw, bh,
-                           blur_rw, blur_rh, sharp_rw, sharp_rh,
-                           0.0f, 0.0f, 1.0f, 1.0f, paint_alpha);
+    update_fused_uniforms (self, self->output_pipe, bw, bh, phys_scale,
+                           blur_rw, blur_rh, sharp_rw, sharp_rh, wide_rw, wide_rh,
+                           sub_ox, sub_oy, sub_sx, sub_sy, paint_alpha);
 
+    float spad = compute_glass_shadow_pad (self);
+    ClutterActorBox draw_box = { -spad, -spad, bw + spad, bh + spad };
+    float u1 = -spad / bw;
+    float v1 = -spad / bh;
+    float u2 = 1.0f + spad / bw;
+    float v2 = 1.0f + spad / bh;
     ClutterPaintNode *out = clutter_pipeline_node_new (self->output_pipe);
-    clutter_paint_node_add_texture_rectangle (out, &local_box, 0.0f, 0.0f, 1.0f, 1.0f);
+    clutter_paint_node_add_texture_rectangle (out, &draw_box, u1, v1, u2, v2);
     clutter_paint_node_paint (out, paint_context);
     clutter_paint_node_unref (out);
 
@@ -330,6 +441,7 @@ static void
 xde_glass_effect_class_init (XdeGlassEffectClass *klass)
 {
     G_OBJECT_CLASS (klass)->dispose = xde_glass_effect_dispose;
+    CLUTTER_EFFECT_CLASS (klass)->modify_paint_volume = xde_glass_effect_modify_paint_volume;
     CLUTTER_EFFECT_CLASS (klass)->paint = xde_glass_effect_paint;
 }
 
@@ -339,6 +451,8 @@ xde_glass_effect_init (XdeGlassEffect *self)
     self->tier = XDE_MATERIAL_FROSTED_LIQUID_GLASS;
     self->clarity = XDE_CLARITY_BALANCED_CLEAR;
     self->tint_amount = -1.0f;
+    self->has_blur_override = FALSE;
+    self->blur_radius_override = 0.0f;
     self->mat = xde_material_get_preset_with_clarity (
         (XdeMaterialTier) self->tier, (XdeGlassClarityMode) self->clarity);
     self->corner_radius = 14.0f;
@@ -356,6 +470,7 @@ xde_glass_effect_init (XdeGlassEffect *self)
     self->clip_h = -1.0f;
     self->live_input = TRUE;
     self->pyr.active_passes = -1;
+    self->pyr.active_wide_passes = -1;
 }
 
 static inline void
@@ -380,21 +495,56 @@ xde_glass_effect_new (int tier)
 }
 
 /* Map the continuous slider amount (0..1, ultra-clear .. fully tinted) to the
- * shader tint mix factor. Piecewise linear through the macOS 27 default point:
- * 0 -> 0 (tint-free), 0.35 -> ~0.18 (close to the BalancedClear preset tint),
- * 1 -> 0.55 (strong tint, still translucent). The Dock lens tier takes half,
- * matching the tier scaling in Rust preset_with_clarity. */
-static float
-tint_amount_to_strength (XdeGlassEffect *self, float amount)
+ * dark-backdrop floor tint (`tint`), bright-backdrop ceiling (`tint_max`),
+ * blur radius multiplier, refraction gain, and spectral dispersion gain,
+ * anchored at 0.35 = BalancedClear. */
+static void
+apply_continuous_tint_slider (XdeGlassEffect *self, float amount)
 {
-    float strength;
-    if (amount <= 0.35f)
-        strength = (amount / 0.35f) * 0.18f;
-    else
-        strength = 0.18f + ((amount - 0.35f) / 0.65f) * (0.55f - 0.18f);
+    XdeGlassMaterialConfig base = xde_material_get_preset_with_clarity (
+        (XdeMaterialTier) self->tier, XDE_CLARITY_BALANCED_CLEAR);
+    float dark_tint;
+    float max_mult;
+    float blur_mult;
+    float refr_mult;
+    float disp_mult;
+    if (amount <= 0.35f) {
+        float t = amount / 0.35f;
+        /* Preserve authentic macOS 27 frosted depth on menus, popovers, notifications & Launcher
+         * even at tint = 0.0 (Clear mode), while keeping crystal lenses airy and optical. */
+        float min_blur_mult = 0.45f;
+        if (self->tier == XDE_MATERIAL_FROSTED_LIQUID_GLASS)
+            min_blur_mult = 0.72f;
+        else if (self->tier == XDE_MATERIAL_DEEP_ATMOSPHERIC_GLASS)
+            min_blur_mult = 0.78f;
+        else if (self->tier == XDE_MATERIAL_CAPSULE_LIQUID_GLASS)
+            min_blur_mult = 0.62f;
+        dark_tint = t * 0.22f;
+        max_mult = 0.60f + (1.0f - 0.60f) * t;
+        blur_mult = min_blur_mult + (1.0f - min_blur_mult) * t;
+        refr_mult = 1.16f + (1.0f - 1.16f) * t;
+        disp_mult = 1.28f + (1.0f - 1.28f) * t;
+    } else {
+        float t = (amount - 0.35f) / 0.65f;
+        dark_tint = 0.22f + (0.48f - 0.22f) * t;
+        max_mult = 1.0f + (1.68f - 1.0f) * t;
+        blur_mult = 1.0f + (1.85f - 1.0f) * t;
+        refr_mult = 1.0f + (0.52f - 1.0f) * t;
+        disp_mult = 1.0f + (0.52f - 1.0f) * t;
+    }
     if (self->tier == XDE_MATERIAL_CRYSTAL_CLEAR_LENS)
-        strength *= 0.5f;
-    return strength;
+        dark_tint *= 0.5f;
+
+    self->mat.tint = dark_tint;
+    self->mat.tint_max = CLAMP (base.tint_max * max_mult, dark_tint, 0.80f);
+    self->mat.tint_r = 0.13f;
+    self->mat.tint_g = 0.14f;
+    self->mat.tint_b = 0.16f;
+    self->mat.tint_a = 1.0f;
+    self->mat.strength = base.strength * refr_mult;
+    self->mat.rgb_fringing = base.rgb_fringing * disp_mult;
+    if (!self->has_blur_override)
+        self->mat.blur_radius = CLAMP (base.blur_radius * blur_mult, 1.2f, 64.0f);
 }
 
 static void
@@ -403,18 +553,20 @@ refresh_material (XdeGlassEffect *self)
     // Mode 3 is a compositor override, never pass it across the Rust enum ABI.
     self->mat = xde_material_get_preset_with_clarity (
         (XdeMaterialTier) self->tier, (XdeGlassClarityMode) MIN (self->clarity, 2));
+    if (self->has_blur_override)
+        self->mat.blur_radius = self->blur_radius_override;
     if (self->clarity == 3) {
         /* Opaque reduce-transparency fallback: the tint slider must not
          * override it back to translucent. */
-        self->mat.tint = self->mat.tint_a = 1.0f;
+        self->mat.tint = self->mat.tint_max = self->mat.tint_a = 1.0f;
         self->mat.tint_r = self->mat.tint_g = 0.16f;
         self->mat.tint_b = 0.17f;
         self->mat.strength = 0.0f;
+        self->mat.rgb_fringing = 0.0f;
+        self->mat.wide_bleed = 0.0f;
+        self->mat.wide_dark_glow = 0.0f;
     } else if (self->tint_amount >= 0.0f) {
-        self->mat.tint = tint_amount_to_strength (self, self->tint_amount);
-        self->mat.tint_r = self->mat.tint_g = 0.16f;
-        self->mat.tint_b = 0.17f;
-        self->mat.tint_a = 1.0f;
+        apply_continuous_tint_slider (self, self->tint_amount);
     }
 }
 
@@ -491,6 +643,8 @@ xde_glass_effect_set_blur_radius (XdeGlassEffect *self, float radius)
 {
     g_return_if_fail (XDE_IS_GLASS_EFFECT (self));
     float br = CLAMP (radius, 0.0f, 120.0f);
+    self->has_blur_override = TRUE;
+    self->blur_radius_override = br;
     if (fabsf (self->mat.blur_radius - br) < 1e-3f)
         return;
     self->mat.blur_radius = br;
@@ -654,4 +808,23 @@ xde_glass_effect_set_snapshot_mode (XdeGlassEffect *self, gboolean snapshot)
 {
     g_return_if_fail (XDE_IS_GLASS_EFFECT (self));
     self->snapshot_mode = snapshot;
+}
+
+void
+xde_glass_effect_set_lamp_projection (XdeGlassEffect *self, float k, float j,
+                                      float target_x, float target_y, float target_width)
+{
+    self->lamp_k = CLAMP (k, 0.f, 1.f);
+    self->lamp_j = CLAMP (j, 0.f, 1.f);
+    self->target_x = target_x;
+    self->target_y = target_y;
+    self->target_width = target_width;
+    clutter_effect_queue_repaint (CLUTTER_EFFECT (self));
+}
+
+void
+xde_glass_effect_set_feather (XdeGlassEffect *self, float width)
+{
+    self->feather = MAX (0.f, width);
+    clutter_effect_queue_repaint (CLUTTER_EFFECT (self));
 }

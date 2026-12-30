@@ -41,13 +41,13 @@ interface OverlayGlassRule {
 }
 
 const SYSTEM_OVERLAY_GLASS_RULES: readonly OverlayGlassRule[] = [
-    { styleClass: 'switcher-list', tier: MaterialTier.FrostedLiquidGlass, cornerRadius: 14 },
-    { styleClass: 'workspace-switcher', tier: MaterialTier.CapsuleLiquidGlass, cornerRadius: 14 },
-    { styleClass: 'modal-dialog', tier: MaterialTier.FrostedLiquidGlass, cornerRadius: 14 },
-    { styleClass: 'prompt-dialog', tier: MaterialTier.FrostedLiquidGlass, cornerRadius: 14 },
-    { styleClass: 'run-dialog', tier: MaterialTier.FrostedLiquidGlass, cornerRadius: 14 },
-    { styleClass: 'notification-banner', tier: MaterialTier.FrostedLiquidGlass, cornerRadius: 14 },
-    { styleClass: 'screenshot-ui-panel', tier: MaterialTier.CapsuleLiquidGlass, cornerRadius: 14 },
+    { styleClass: 'switcher-list', tier: MaterialTier.FrostedLiquidGlass, cornerRadius: 16 },
+    { styleClass: 'workspace-switcher', tier: MaterialTier.CapsuleLiquidGlass, cornerRadius: 15 },
+    { styleClass: 'modal-dialog', tier: MaterialTier.FrostedLiquidGlass, cornerRadius: 16 },
+    { styleClass: 'prompt-dialog', tier: MaterialTier.FrostedLiquidGlass, cornerRadius: 16 },
+    { styleClass: 'run-dialog', tier: MaterialTier.FrostedLiquidGlass, cornerRadius: 15 },
+    { styleClass: 'notification-banner', tier: MaterialTier.FrostedLiquidGlass, cornerRadius: 20 },
+    { styleClass: 'screenshot-ui-panel', tier: MaterialTier.CapsuleLiquidGlass, cornerRadius: 16 },
     { styleClass: 'resize-popup', tier: MaterialTier.CapsuleLiquidGlass, cornerRadius: 14 },
 ];
 
@@ -137,7 +137,7 @@ export class SystemParity {
                 candBin.get_child?.()?.add_style_class_name?.('xde-glass-surface');
                 this._glass.attach(candBin, {
                     tier: MaterialTier.FrostedLiquidGlass,
-                    cornerRadius: 14,
+                    cornerRadius: 16,
                     interactivePointer: false,
                 });
             }

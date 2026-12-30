@@ -48,6 +48,10 @@ install -m644 "$ROOT/assets/icons/trash-full.svg" "$XDE_SHARE/icons/trash-full.s
 
 install -m755 "$ROOT/session/bin/xde-session-start" "$dest/usr/local/libexec/xde-session-start"
 install -m755 "$ROOT/session/bin/xde-gtk-launch" "$dest/usr/local/libexec/xde-gtk-launch"
+install -d "$XDE_SHARE/bin"
+for app in nautilus gnome-control-center; do
+    install -m755 "$ROOT/session/bin/xde-gtk-command" "$XDE_SHARE/bin/$app"
+done
 install -m755 "$ROOT/session/bin/xde-appearance-apply" "$dest/usr/local/libexec/xde-appearance-apply"
 install -m755 "$ROOT/session/bin/xde-brave-launch" "$dest/usr/local/libexec/xde-brave-launch"
 

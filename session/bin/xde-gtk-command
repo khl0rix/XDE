@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Resolve managed commands to absolute paths before entering the GTK launcher.
+set -eu
+case "${0##*/}" in
+  nautilus|gnome-control-center) app="/usr/bin/${0##*/}" ;;
+  *) exit 64 ;;
+esac
+if [[ ${XDE_SESSION:-} != 1 || ${XDE_GTK_WRAPPED:-} == 1 ]]; then
+    exec "$app" "$@"
+fi
+exec "${XDE_GTK_LAUNCH_BIN:-/usr/local/libexec/xde-gtk-launch}" "$app" "$@"

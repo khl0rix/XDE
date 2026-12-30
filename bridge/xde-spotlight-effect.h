@@ -26,5 +26,6 @@ void xde_spotlight_effect_set_state (XdeSpotlightEffect *self,
 
 void xde_spotlight_effect_set_pointer (XdeSpotlightEffect *self, float pointer_x, float active);
 void xde_spotlight_effect_set_scale_factor (XdeSpotlightEffect *self, float scale);
+void xde_spotlight_effect_set_tint_amount (XdeSpotlightEffect *self, float amount);
 
 G_END_DECLS

@@ -1,6 +1,6 @@
 import { cachedApplicationIcon } from './appIcons.js';
 import { animationsEnabled, getAnimationSoftness } from '../core/animationPolicy.js';
-import { springParamsFor, springSettleMs, springStep } from '../core/springTable.js';
+import { applySoftness, springSettleMs, springStep } from '../core/springTable.js';
 import { cancelActorMotion, runSpringTimeline } from '../compositor/motion.js';
 import { PointerDrag } from './pointerDrag.js';
 import Clutter from 'gi://Clutter';
@@ -374,6 +374,7 @@ export class XdeDesktopLayer {
         });
 
         const icon = new St.Icon({
+            style_class: 'xde-desktop-file-image',
             gicon: fallbackGIcon,
             icon_size: 48,
             x_align: Clutter.ActorAlign.CENTER,
@@ -387,8 +388,8 @@ export class XdeDesktopLayer {
             x_align: Clutter.ActorAlign.CENTER,
         });
         label.clutter_text.ellipsize = Pango.EllipsizeMode.MIDDLE;
-        label.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
-        label.clutter_text.line_wrap = true;
+        label.clutter_text.line_wrap = false;
+        label.clutter_text.single_line_mode = true;
         box.add_child(label);
         tile.set_child(box);
 
@@ -398,7 +399,10 @@ export class XdeDesktopLayer {
             if (ev.get_button() !== Clutter.BUTTON_PRIMARY) return Clutter.EVENT_PROPAGATE;
             const [px, py] = ev.get_coords();
             const [tx, ty] = tile.get_transformed_position();
+            const [ix, iy] = icon.get_transformed_position();
             this._drag.start(tile, ev, {
+                anchor: [px - ix - (icon.width - 48) / 2, py - iy - (icon.height - 48) / 2],
+                threshold: 4,
                 click: () => {
                     const now = GLib.get_monotonic_time();
                     const open = this._selectedName === name && now - lastClick <= 350_000;
@@ -409,8 +413,10 @@ export class XdeDesktopLayer {
                 begin: () => {
                     lastClick = -Infinity;
                     this._selectTile(name);
+                    tile.opacity = 110;
                     return new St.Icon({ gicon: icon.gicon, icon_size: 48, width: 48, height: 48 });
                 },
+                finish: () => { if (isActorAlive(tile)) tile.opacity = 255; },
                 drop: (x, y) => this._moveTile(name, tx + x - px, ty + y - py),
             });
             return Clutter.EVENT_STOP;
@@ -552,7 +558,13 @@ export class XdeDesktopLayer {
         }
     }
 
-    private _createUniqueFolderAsync(): void {
+    public openSelection(): void {
+        const rec = this._selectedName ? this._tiles.get(this._selectedName) : null;
+        if (rec) Gio.AppInfo.launch_default_for_uri_async(rec.uri, null, null, null);
+        else spawnManagedGtkArgv(['nautilus', this._desktopDir.get_path() ?? GLib.get_home_dir()]);
+    }
+
+    public createFolder(): void {
         const tryMake = (idx: number) => {
             const name = idx === 0 ? 'Untitled Folder' : `Untitled Folder ${idx + 1}`;
             const dir = this._desktopDir.get_child(name);
@@ -661,8 +673,13 @@ export class XdeDesktopLayer {
             this._finishReveal(returning, gen);
             return;
         }
-        const capMs = Math.round(
-            springSettleMs(springParamsFor('RevealDesktop', getAnimationSoftness())) * 1.6) + 200;
+        // macOS-measured Reveal Desktop: snappy ~180ms push / ~200ms restore
+        // critically-damped spring (interruptible with carried velocity).
+        const revealParams = () => ({
+            response: returning ? 0.175 : 0.155,
+            zeta: applySoftness(0.95, getAnimationSoftness(), false),
+        });
+        const capMs = Math.round(springSettleMs(revealParams()) * 1.6) + 120;
         let lastElapsed = 0;
         let finished = false;
         let handle: { stop(): void } | null = null;
@@ -677,7 +694,7 @@ export class XdeDesktopLayer {
                 return;
             const dt = Math.max(1, Math.min(100, elapsedMs - lastElapsed));
             lastElapsed = elapsedMs;
-            const params = springParamsFor('RevealDesktop', getAnimationSoftness());
+            const params = revealParams();
             let settled = true;
             for (const p of this._pushed) {
                 if (!isActorAlive(p.actor)) continue;
@@ -861,7 +878,7 @@ export class XdeDesktopLayer {
             {
                 type: 'item',
                 label: 'New Folder',
-                onActivate: () => this._createUniqueFolderAsync(),
+                onActivate: () => this.createFolder(),
             },
             {
                 type: 'item',

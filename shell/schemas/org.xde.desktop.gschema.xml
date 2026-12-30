@@ -113,8 +113,8 @@
       <summary>Magic Lamp animation duration in milliseconds</summary>
     </key>
     <key name="window-corner-radius" type="i">
-      <default>14</default>
-      <summary>Floating window corner radius in logical pixels</summary>
+      <default>16</default>
+      <summary>Floating window nominal continuous corner radius in logical pixels (16pt matches macOS 27 Finder)</summary>
     </key>
     <key name="window-controls-side" type="s">
       <default>'left'</default>

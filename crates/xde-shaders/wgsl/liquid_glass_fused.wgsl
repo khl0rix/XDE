@@ -1,6 +1,17 @@
-// XDE glass compositor. All geometric distances are in physical pixels.
-// Dock and circular lenses share a carved profile. The Dock additionally
-// models the narrow, absorbing sidewall measured in the reference frames.
+// XDE Liquid Glass v7 — Unified Curved-Bevel + Carved-Center Optical Glass Compositor (WGSL).
+//
+// Optical architecture:
+//   - 3-sampler Dual-Kawase backdrop pipeline: `blur_tex` (layer 0), `sharp_tex` (layer 1),
+//     `wide_tex` (layer 2, deep Kawase level for wide-area ambient chroma bleed).
+//   - Unified steep power-law curved-bevel refraction (`reach`, `bevel_power`, `outer_lip`)
+//     across all rounded cards/capsules/menus/sliders, plus carved-center + rolled-lip lens
+//     optics on circular crystal buttons and Dock.
+//   - 7-tap continuous spectral prism dispersion (`exp(t * dispersion)`) along refracting edges
+//     with exact zero color cast in flat interiors (1-tap fast path).
+//   - Rec.709 optical vibrancy + wide ambient hue bleed + luminance-adaptive readability tint.
+//   - Backdrop-hue-tinted directional + diagonal corner specular rims with exponential inner
+//     bevel glow and background-luma-adaptive sub-pixel edge definition.
+//   - Single-pass exterior analytic `erfc` Gaussian drop shadow (zero interior bleed, zero FBO).
 
 struct GlassParams {
     // Actor & clip geometry
@@ -13,13 +24,15 @@ struct GlassParams {
     scale_factor: f32,
     corner_radius: f32,
 
-    // Corner masks & dual-texture sampling regions
+    // Corner masks & tri-texture sampling regions
     corners_top: f32,
     corners_bottom: f32,
     region_w: f32,
     region_h: f32,
     sharp_region_w: f32,
     sharp_region_h: f32,
+    wide_region_w: f32,
+    wide_region_h: f32,
     sub_off_x: f32,
     sub_off_y: f32,
     sub_scale_x: f32,
@@ -29,7 +42,7 @@ struct GlassParams {
     inactive_tint: f32,
     dock_lens: f32,
 
-    // Colorless optical luminosity (neutral contrast/saturation, ZERO color dye)
+    // Optical color, vibrancy & readability
     saturation_mul: f32,
     contrast: f32,
     contrast_center: f32,
@@ -39,7 +52,7 @@ struct GlassParams {
     adaptive_frost: f32,
     carve_depth: f32,
 
-    // Optical refraction & dispersion
+    // Optical refraction & spectral dispersion
     strength: f32,
     refraction_style: f32,
     edge_size: f32,
@@ -50,10 +63,18 @@ struct GlassParams {
     backdrop_zoom: f32,
     ior: f32,
     caustic_strength: f32,
-    pad_refract_a: f32,
-    pad_refract_b: f32,
+    bevel_power: f32,
+    outer_lip: f32,
 
-    // Directional top-and-bottom white inner + black outer hairlines, edge glow & tint
+    // Wide ambient bleed, specular lighting, adaptive tint & analytic drop shadow
+    wide_bleed: f32,
+    wide_dark_glow: f32,
+    rim_ease: f32,
+    rim_glow_len: f32,
+    tint_max: f32,
+    shadow_alpha: f32,
+    shadow_blur: f32,
+    shadow_y: f32,
     gloss: f32,
     specular_strength: f32,
     fresnel_angle: f32,
@@ -69,47 +90,42 @@ struct GlassParams {
     tint_a: f32,
     opacity_factor: f32,
 
-    // Reserved pointer uniform slots (retained for C ABI; zero visual hover brightening)
+    // Reserved pointer uniform slots & Magic Lamp / surround feather
     pointer_x: f32,
     pointer_y: f32,
     pointer_active: f32,
     pad_a: f32,
+    feather: f32,
+    lamp_k: f32,
+    lamp_j: f32,
+    target_x: f32,
+    target_y: f32,
+    target_width: f32,
 };
 
 @group(0) @binding(0) var blur_tex: texture_2d<f32>;
 @group(0) @binding(1) var blur_samp: sampler;
 @group(0) @binding(2) var sharp_tex: texture_2d<f32>;
 @group(0) @binding(3) var sharp_samp: sampler;
-@group(0) @binding(4) var<uniform> u: GlassParams;
+@group(0) @binding(4) var wide_tex: texture_2d<f32>;
+@group(0) @binding(5) var wide_samp: sampler;
+@group(0) @binding(6) var<uniform> u: GlassParams;
 
-const DISPERSION_RATIO: f32 = 0.88;
-const GLARE_TAPER_LEAD: f32 = 0.60;
-const GLARE_TAPER_TAIL: f32 = 1.00;
-const SPECULAR_FAR_SIDE: f32 = 0.66;
 const SQUIRCLE_N: f32 = 3.09;
-const HALF_PI: f32 = 1.5707963;
+const INV_SQRT2: f32 = 0.70710678;
 
 fn luma709(rgb: vec3<f32>) -> f32 {
     return dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
 }
 
-fn rgb_to_hsv(c: vec3<f32>) -> vec3<f32> {
-    let k = vec4<f32>(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
-    let p = mix(vec4<f32>(c.bg, k.wz), vec4<f32>(c.gb, k.xy), vec4<f32>(step(c.b, c.g)));
-    let q = mix(vec4<f32>(p.xyw, c.r), vec4<f32>(c.r, p.yzx), vec4<f32>(step(p.x, c.r)));
-    let d = q.x - min(q.w, q.y);
-    let e = 1.0e-10;
-    return vec3<f32>(abs(q.z + (q.w - q.y) / (6.0 * d + e)), d / (q.x + e), q.x);
-}
-
-fn hsv_to_rgb(c: vec3<f32>) -> vec3<f32> {
-    let k = vec4<f32>(1.0, 2.0 / 3.0, 1.0 / 3.0, 3.0);
-    let p = abs(fract(c.xxx + k.xyz) * 6.0 - k.www);
-    return c.z * mix(k.xxx, clamp(p - k.xxx, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(c.y));
-}
-
 fn ign_dither(px: vec2<f32>) -> f32 {
     return fract(52.9829189 * fract(dot(floor(px), vec2<f32>(0.06711056, 0.00583715)))) - 0.5;
+}
+
+fn erfc_approx(x: f32) -> f32 {
+    let x2 = x * x;
+    let t = exp(-x2 * (1.27324 + 0.147 * x2) / (1.0 + 0.147 * x2));
+    return 1.0 - sign(x) * sqrt(max(1.0 - t, 0.0));
 }
 
 fn to_backdrop_uv(local_actor_uv: vec2<f32>) -> vec2<f32> {
@@ -118,8 +134,14 @@ fn to_backdrop_uv(local_actor_uv: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(u.sub_off_x, u.sub_off_y) + local_actor_uv * vec2<f32>(sx, sy);
 }
 
+// Clamp inside the captured texture using exact 1-physical-pixel safety margin in capture space.
 fn clamp_uv_region(uv: vec2<f32>, reg_w: f32, reg_h: f32) -> vec2<f32> {
-    let pad = vec2<f32>(1.2 / max(u.width, 1.0), 1.2 / max(u.height, 1.0));
+    let sx = select(u.sub_scale_x, 1.0, u.sub_scale_x <= 0.0001);
+    let sy = select(u.sub_scale_y, 1.0, u.sub_scale_y <= 0.0001);
+    let pad = vec2<f32>(
+        min(0.08, 0.75 * sx / max(u.width, 1.0)),
+        min(0.08, 0.75 * sy / max(u.height, 1.0)),
+    );
     let c = clamp(uv, pad, vec2<f32>(1.0) - pad);
     return c * vec2<f32>(reg_w, reg_h);
 }
@@ -129,7 +151,6 @@ fn unpremul(s: vec4<f32>) -> vec4<f32> {
     return vec4<f32>(rgb, s.a);
 }
 
-// Uniform dual-texture backdrop sample (`eff_blur` constant across the surface -> ZERO blur step seam).
 fn sample_glass_backdrop_mix(actor_uv: vec2<f32>, eff_blur: f32) -> vec4<f32> {
     let buv = to_backdrop_uv(actor_uv);
     let bm = clamp(eff_blur, 0.0, 1.0);
@@ -144,59 +165,20 @@ fn sample_glass_backdrop_mix(actor_uv: vec2<f32>, eff_blur: f32) -> vec4<f32> {
     return mix(sharp, blurred, bm);
 }
 
+fn sample_wide_backdrop(actor_uv: vec2<f32>) -> vec4<f32> {
+    let buv = to_backdrop_uv(actor_uv);
+    return unpremul(textureSample(wide_tex, wide_samp, clamp_uv_region(buv, u.wide_region_w, u.wide_region_h)));
+}
+
 fn backdrop_sample_uv(sample_uv: vec2<f32>, disp_px: vec2<f32>) -> vec2<f32> {
     let displaced = sample_uv + disp_px / vec2<f32>(max(u.width, 1.0), max(u.height, 1.0));
-    // A global UV zoom moves the cap sample farther inward with every pinned app.
     let zoom = select(max(u.backdrop_zoom, 0.01), 1.0, u.dock_lens > 0.5);
     return vec2<f32>(0.5) + (displaced - vec2<f32>(0.5)) / zoom;
 }
 
-// 100% Colorless Neutral Optical Luminosity (ZERO slate-blue or grey dye!)
-fn apply_fused_luminosity(rgb_in: vec3<f32>, px: vec2<f32>, local_luma: f32) -> vec3<f32> {
-    var hsv = rgb_to_hsv(clamp(rgb_in, vec3<f32>(0.0), vec3<f32>(1.0)));
-    let orig_v = hsv.z;
-    let orig_chroma = orig_v * hsv.y;
-
-    hsv.z = clamp((hsv.z - u.contrast_center) * u.contrast + u.contrast_center + u.brightness_shift, 0.0, 1.0);
-
-    let lift_scale = min(1.0, orig_v / max(hsv.z, 0.0001));
-    let dark_guard = smoothstep(0.012, 0.08, orig_chroma) * smoothstep(0.02, 0.12, orig_v);
-    hsv.y = clamp(hsv.y * u.saturation_mul * lift_scale * dark_guard, 0.0, 1.0);
-
-    // Purely neutral highlight compression on frosted menus/cards (0 on clear Dock)
-    let shoulder_amt = clamp(u.frost_shoulder + u.adaptive_frost * smoothstep(0.68, 0.96, local_luma) * 0.16, 0.0, 0.35);
-    if (shoulder_amt > 0.001) {
-        let excess = max(hsv.z - 0.56, 0.0);
-        let shoulder = excess / (1.0 + 2.4 * excess);
-        hsv.z = clamp(hsv.z + shoulder_amt * (shoulder - excess), 0.0, 1.0);
-    }
-
-    // Smooth luminance rolloff, no extra texture reads or framebuffer passes.
-    let excess_v = max(hsv.z - 0.28, 0.0);
-    hsv.z -= u.adaptive_frost * (excess_v - excess_v / (1.0 + 6.0 * excess_v));
-
-    if (u.grain_amount > 0.0005) {
-        hsv.z = clamp(hsv.z + ign_dither(px) * u.grain_amount, 0.0, 1.0);
-    }
-
-    var rgb = hsv_to_rgb(hsv);
-
-    if (u.active_glow > 0.001) {
-        let g = clamp(u.active_glow, 0.0, 1.0);
-        rgb = mix(rgb, vec3<f32>(0.95, 0.97, 1.0), g * 0.74);
-    }
-
-    return rgb;
-}
-
 fn glass_squircle_n(half_size: vec2<f32>, radius: f32) -> f32 {
-    let scale = max(u.scale_factor, 1.0);
-    // Window glass and foreground must share the same curve at every scale.
     if (u.clip_width >= 0.0 && u.clip_height >= 0.0) {
         return SQUIRCLE_N;
-    }
-    if (radius <= 16.5 * scale) {
-        return 2.0;
     }
     let min_half = max(min(half_size.x, half_size.y), 1.0);
     if (radius >= min_half * 0.90) {
@@ -205,7 +187,41 @@ fn glass_squircle_n(half_size: vec2<f32>, radius: f32) -> f32 {
     return SQUIRCLE_N;
 }
 
+fn glass_effective_radius(half_size: vec2<f32>, radius: f32, n: f32) -> f32 {
+    let min_half = max(min(half_size.x, half_size.y), 1.0);
+    let r_nom = clamp(radius, 0.0, min_half);
+    if (n <= 2.05) {
+        return r_nom;
+    }
+    // Apple continuous corner curve (p=3.09) matches nominal circular radius R at 45 deg
+    // when semi-axis is 1.44 * R; taper smoothly to 1.0x near full capsules/circles.
+    let ratio = r_nom / min_half;
+    let span_mul = mix(1.44, 1.0, smoothstep(0.68, 0.90, ratio));
+    return min(r_nom * span_mul, min_half);
+}
+
+fn sd_squircle(px: vec2<f32>, half_size: vec2<f32>, radius: f32) -> f32 {
+    let p = px - half_size;
+    let n = glass_squircle_n(half_size, radius);
+    let r = glass_effective_radius(half_size, radius, n);
+    let q = abs(p) - half_size + vec2<f32>(r);
+    let m = max(q, vec2<f32>(0.0));
+
+    if (n <= 2.05) {
+        return length(m) + min(max(q.x, q.y), 0.0) - r;
+    }
+    if (m.x > 0.0 && m.y > 0.0) {
+        let p_norm = pow(pow(m.x, n) + pow(m.y, n), 1.0 / n);
+        let gx = pow(m.x / p_norm, n - 1.0);
+        let gy = pow(m.y / p_norm, n - 1.0);
+        let grad_len = max(length(vec2<f32>(gx, gy)), 0.5);
+        return (p_norm - r) / grad_len;
+    }
+    return (m.x + m.y) + min(max(q.x, q.y), 0.0) - r;
+}
+
 struct EdgeInfo {
+    signed_dist: f32,
     distance: f32,
     alpha: f32,
     dir: vec2<f32>,
@@ -213,28 +229,12 @@ struct EdgeInfo {
 
 fn estimate_analytic_edge(px: vec2<f32>, half_size: vec2<f32>, radius: f32) -> EdgeInfo {
     let p = px - half_size;
-    let min_half = max(min(half_size.x, half_size.y), 1.0);
-    let r = min(radius, min_half);
-    let core = max(half_size - vec2<f32>(r), vec2<f32>(0.0));
     let n = glass_squircle_n(half_size, radius);
-    let q = abs(p) - half_size + vec2<f32>(r);
-    let m = max(q, vec2<f32>(0.0));
+    let r = glass_effective_radius(half_size, radius, n);
+    let core = max(half_size - vec2<f32>(r), vec2<f32>(0.0));
+    let signed_dist = sd_squircle(px, half_size, radius);
 
-    var signed_dist: f32 = 0.0;
     var dir = vec2<f32>(0.0, -1.0);
-
-    if (n <= 2.05) {
-        signed_dist = length(m) + min(max(q.x, q.y), 0.0) - r;
-    } else if (m.x > 0.0 && m.y > 0.0) {
-        let p_norm = pow(pow(m.x, n) + pow(m.y, n), 1.0 / n);
-        let gx = pow(m.x / p_norm, n - 1.0);
-        let gy = pow(m.y / p_norm, n - 1.0);
-        let grad_len = max(length(vec2<f32>(gx, gy)), 0.5);
-        signed_dist = (p_norm - r) / grad_len;
-    } else {
-        signed_dist = (m.x + m.y) + min(max(q.x, q.y), 0.0) - r;
-    }
-
     let nearest_core = clamp(p, -core, core);
     let normal_delta = p - nearest_core;
     let normal_len = length(normal_delta);
@@ -259,17 +259,19 @@ fn estimate_analytic_edge(px: vec2<f32>, half_size: vec2<f32>, radius: f32) -> E
         dir = vec2<f32>(dx, dy);
     }
 
-    let aa = max(1.0, u.scale_factor * 0.75);
+    // Crisp 1-physical-pixel analytical antialiasing across 1x/1.5x/2x/3x displays.
+    let aa = 1.05;
     let alpha = 1.0 - smoothstep(-aa * 0.5, aa * 0.5, signed_dist);
 
     var info: EdgeInfo;
+    info.signed_dist = signed_dist;
     info.distance = max(0.0, -signed_dist);
     info.alpha = alpha;
     info.dir = dir;
     return info;
 }
 
-// Smooth C1-continuous outward normal matching the same rounded-box geometry
+// Smooth C1-continuous outward normal matching rounded-box geometry even when bevel > corner radius.
 fn smooth_bevel_normal(px: vec2<f32>, half_size: vec2<f32>, round_r: f32, bezel_w: f32, edge_dir: vec2<f32>) -> vec2<f32> {
     let min_half = max(min(half_size.x, half_size.y), 1.0);
     if (round_r >= bezel_w * 1.02) {
@@ -286,89 +288,178 @@ fn smooth_bevel_normal(px: vec2<f32>, half_size: vec2<f32>, round_r: f32, bezel_
     return edge_dir;
 }
 
-// Balanced 5-tap Cauchy spectral dispersion in display space (zero center tint shift)
-fn sample_dispersed_5tap(
+// 7-tap continuous spectral prism dispersion with exponential wavelength spacing.
+// Exact zero color shift on uniform colors and 1-tap fast path in flat interiors.
+fn sample_spectral_7tap(
     sample_uv: vec2<f32>,
     disp_px: vec2<f32>,
-    aberration_px: vec2<f32>,
     dispersion: f32,
-    eff_blur: f32,
+    base_blur: f32,
+    scale: f32,
 ) -> vec4<f32> {
-    let center = sample_glass_backdrop_mix(backdrop_sample_uv(sample_uv, disp_px), eff_blur);
-    var base = center;
-    if (base.a < 0.01) {
-        base = sample_glass_backdrop_mix(sample_uv, eff_blur);
+    let disp_len = length(disp_px);
+    if (dispersion <= 0.001 || disp_len < 0.75 * scale) {
+        let base = sample_glass_backdrop_mix(backdrop_sample_uv(sample_uv, disp_px), base_blur);
         if (base.a < 0.01) {
-            return vec4<f32>(0.0);
+            return sample_glass_backdrop_mix(sample_uv, base_blur);
         }
-    }
-
-    if (dispersion <= 0.001 || dot(aberration_px, aberration_px) <= 0.0004) {
         return base;
     }
 
-    let s_r  = sample_glass_backdrop_mix(backdrop_sample_uv(sample_uv, disp_px + aberration_px), eff_blur);
-    let s_oy = sample_glass_backdrop_mix(backdrop_sample_uv(sample_uv, disp_px + aberration_px * 0.5), eff_blur);
-    let s_cy = sample_glass_backdrop_mix(backdrop_sample_uv(sample_uv, disp_px - aberration_px * 0.5), eff_blur);
-    let s_b  = sample_glass_backdrop_mix(backdrop_sample_uv(sample_uv, disp_px - aberration_px), eff_blur);
+    // Subtle blur coupling with chromatic spread turns sharp 1px high-contrast edges
+    // into a continuous silky spectrum instead of discrete stepped RGB ghosts.
+    let spread_px = disp_len * dispersion;
+    let prism_blur = clamp(base_blur + smoothstep(1.2 * scale, 9.0 * scale, spread_px) * 0.24, 0.0, 1.0);
 
-    // Relative channel energy preserves the center color exactly at zero dispersion.
-    let lr = max(s_r.rgb, vec3<f32>(0.0));
-    let loy = max(s_oy.rgb, vec3<f32>(0.0));
-    let lg = base.rgb;
-    let lcy = s_cy.rgb;
-    let lb = s_b.rgb;
+    var sum_rgb = vec3<f32>(0.0);
+    var sum_w = vec3<f32>(0.0);
+    var alpha_acc: f32 = 0.0;
+    var alpha_w: f32 = 0.0;
 
-    let spectrum = vec3<f32>(
-        lr.r  * 0.56 + loy.r * 0.34 + lg.r  * 0.10,
-        loy.g * 0.24 + lg.g  * 0.52 + lcy.g * 0.24,
-        lg.b  * 0.10 + lcy.b * 0.34 + lb.b  * 0.56,
-    );
-    let coverage = min(min(s_r.a, s_b.a), min(s_oy.a, s_cy.a));
-    let weight = smoothstep(0.02, 0.32, length(aberration_px)) * smoothstep(0.01, 0.95, coverage);
-    return vec4<f32>(mix(base.rgb, spectrum, weight), base.a);
-}
-
-fn edge_glow_color(sample_uv: vec2<f32>, dir: vec2<f32>, band: f32, eff_blur: f32) -> vec4<f32> {
-    var gathered = vec3<f32>(0.0);
-    for (var i: i32 = 1; i <= 3; i = i + 1) {
-        let inward = -dir * band * f32(i) * 0.55;
-        gathered += sample_glass_backdrop_mix(backdrop_sample_uv(sample_uv, inward), eff_blur).rgb;
+    for (var i: i32 = 0; i < 7; i = i + 1) {
+        let t = -1.5 + 0.5 * f32(i);
+        let w = max(vec3<f32>(0.0), vec3<f32>(1.0) - abs(vec3<f32>(t) - vec3<f32>(-0.95, 0.0, 0.95)) / 1.25);
+        let off = disp_px * exp(t * dispersion);
+        let s = sample_glass_backdrop_mix(backdrop_sample_uv(sample_uv, off), prism_blur);
+        sum_rgb += s.rgb * w;
+        sum_w += w;
+        alpha_acc += s.a * w.g;
+        alpha_w += w.g;
     }
-    gathered /= 3.0;
-    let max_c = max(gathered.r, max(gathered.g, gathered.b));
-    let min_c = min(gathered.r, min(gathered.g, gathered.b));
-    let chroma = max_c - min_c;
-    let vivid = select(gathered, (gathered - vec3<f32>(min_c)) / chroma * max_c, chroma > 0.001);
-    return vec4<f32>(vivid, smoothstep(0.06, 0.4, chroma));
+
+    let rgb = sum_rgb / max(sum_w, vec3<f32>(0.0001));
+    let a = alpha_acc / max(alpha_w, 0.0001);
+    if (a < 0.01) {
+        return sample_glass_backdrop_mix(sample_uv, base_blur);
+    }
+    return vec4<f32>(rgb, a);
 }
 
-// Razor-thin macOS white inner specular hairline (~1.0-1.45px * scale)
-fn quartz_ring(dist: f32, scale: f32, width_scale: f32) -> f32 {
-    let ring_w = clamp(1.30 * scale * max(0.66, u.fresnel_width), 0.85 * scale, 1.65 * scale) * width_scale;
-    if (ring_w <= 0.001) {
+// Clean Rec.709 optical color pipeline: adjacent wide-area chroma bleed (zero self-boost on
+// uniform colors), soft-clamped optical vibrance, and smooth luminance-adaptive glass tint.
+fn apply_optical_color(
+    rgb_in: vec3<f32>,
+    actor_uv: vec2<f32>,
+    actor_px: vec2<f32>,
+    local_uv: vec2<f32>,
+) -> vec3<f32> {
+    var col = clamp(rgb_in, vec3<f32>(0.0), vec3<f32>(1.0));
+
+    // Wide-area ambient chroma bleed: only bleed *differences* between surrounding wide chroma
+    // and local chroma (`wide_hue - local_hue`), so uniform solid wallpapers NEVER shift neon,
+    // while nearby bright/colored accents (album art, blue highlights) glow softly into dark glass.
+    if (u.wide_bleed > 0.001 || u.wide_dark_glow > 0.001) {
+        let wide_s = sample_wide_backdrop(actor_uv);
+        let wide_luma = luma709(wide_s.rgb);
+        let local_luma = luma709(col);
+        let wide_hue = wide_s.rgb - vec3<f32>(wide_luma);
+        let local_hue = col - vec3<f32>(local_luma);
+        let bleed_diff = wide_hue - local_hue;
+        if (u.wide_bleed > 0.001) {
+            col = clamp(col + bleed_diff * u.wide_bleed, vec3<f32>(0.0), vec3<f32>(1.0));
+        }
+        if (u.wide_dark_glow > 0.001) {
+            // Only illuminate genuine dark glass (`luma < 0.16`) from brighter colorful surroundings
+            let dark_w = pow(max(1.0 - local_luma, 0.0), 6.0) * smoothstep(0.06, 0.35, wide_luma);
+            col = clamp(col + wide_hue * (u.wide_dark_glow * dark_w), vec3<f32>(0.0), vec3<f32>(1.0));
+        }
+    }
+
+    // Chroma-safe optical vibrance: boosts muted/midtone backdrop colors without clipping primaries
+    let lum_pre = luma709(col);
+    let max_c = max(col.r, max(col.g, col.b));
+    let min_c = min(col.r, min(col.g, col.b));
+    let chroma = max_c - min_c;
+    let eff_sat = 1.0 + (u.saturation_mul - 1.0) * (0.28 + 0.72 * clamp(1.0 - chroma * 1.35, 0.0, 1.0));
+    col = clamp(mix(vec3<f32>(lum_pre), col, eff_sat), vec3<f32>(0.0), vec3<f32>(1.0));
+    col = clamp(
+        (col - vec3<f32>(u.contrast_center)) * u.contrast
+            + vec3<f32>(u.contrast_center + u.brightness_shift),
+        vec3<f32>(0.0),
+        vec3<f32>(1.0),
+    );
+
+    // Gentle highlight shoulder on frosted menus only
+    if (u.frost_shoulder > 0.001) {
+        let lum_s = luma709(col);
+        let excess = max(lum_s - 0.62, 0.0);
+        let compressed = excess / (1.0 + 1.8 * excess);
+        let delta = u.frost_shoulder * (compressed - excess);
+        col = clamp(col + vec3<f32>(delta), vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+
+    // Smooth luminance-adaptive readability tint (sleek crystal glass on dark, luminous silver-smoke on white)
+    let lum_adapt = luma709(col);
+    let against = smoothstep(0.30, 0.90, lum_adapt) * clamp(u.adaptive_frost, 0.0, 1.0);
+    let eff_tint = mix(u.tint, max(u.tint, u.tint_max), against);
+    col = mix(col, vec3<f32>(u.tint_r, u.tint_g, u.tint_b), clamp(eff_tint * u.tint_a, 0.0, 1.0));
+
+    if (u.shadow > 0.001) {
+        col *= 1.0 - smoothstep(0.25, 1.0, local_uv.y) * u.shadow * 0.14;
+    }
+
+    if (u.grain_amount > 0.0005) {
+        col = clamp(col + vec3<f32>(ign_dither(actor_px) * u.grain_amount), vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+
+    if (u.active_glow > 0.001) {
+        let g = clamp(u.active_glow, 0.0, 1.0);
+        col = mix(col, vec3<f32>(0.95, 0.97, 1.0), g * 0.78);
+    }
+
+    return col;
+}
+
+fn eval_exterior_shadow(glass_px: vec2<f32>, half_size: vec2<f32>, round_r: f32, scale: f32) -> f32 {
+    if (u.shadow_alpha <= 0.001) {
         return 0.0;
     }
-    let aa = max(0.85, scale * 0.72);
-    let outer_cov = clamp(dist / aa + 0.5, 0.0, 1.0);
-    let inner_cov = clamp((ring_w - dist) / aa + 0.5, 0.0, 1.0);
-    let radial = clamp(dist / ring_w, 0.0, 1.0);
-    return outer_cov * inner_cov * (1.0 - radial * 0.88);
+    let sh_blur = max(u.shadow_blur, 1.0);
+    let ds = sd_squircle(glass_px - vec2<f32>(0.0, u.shadow_y), half_size, round_r);
+    let sh_main = u.shadow_alpha * 0.5 * erfc_approx(ds * (INV_SQRT2 / sh_blur));
+    // Physical-pixel-anchored whisper contact micro-shadow (no thick outer black collar)
+    let px_unit = mix(1.0, scale, 0.25);
+    let ds_contact = sd_squircle(glass_px - vec2<f32>(0.0, 0.75 * px_unit), half_size, round_r);
+    let sh_contact = clamp(u.shadow_alpha * 0.92, 0.0, 0.30) * 0.5 * erfc_approx(ds_contact * (INV_SQRT2 / max(1.15 * px_unit, 0.75)));
+    return clamp(1.0 - (1.0 - sh_main) * (1.0 - sh_contact), 0.0, 0.85);
 }
 
-fn quartz_highlight(dist: f32, scale: f32, taper: f32, h_strength: f32) -> f32 {
-    var hl = quartz_ring(dist, scale, taper) * sqrt(max(taper, 0.0));
-    hl = hl / max(1.0 + (1.0 - hl) * 1.25, 0.0001);
-    return hl * max(h_strength, 0.0);
+// Forward map from source window to stage for Magic Lamp minimize projection.
+fn lamp_position(uv: vec2<f32>) -> vec2<f32> {
+    let k = u.lamp_k;
+    let j = u.lamp_j;
+    let height = max(1.0 + (u.target_y - 1.0) * k, 1.0 / max(u.clip_height, 1.0));
+    let v = uv.y * (1.0 - j);
+    let neck = j + k * v;
+    let target_x = u.target_x + uv.x * u.target_width;
+    let bend = sin(6.2831853 * (1.0 - j - v) + 3.14159265) * k / 7.0;
+    return vec2<f32>(mix(uv.x, target_x, neck - bend), height * (j + v));
 }
 
 @fragment
 fn fs_main(@location(0) actor_uv: vec2<f32>) -> @location(0) vec4<f32> {
-    // Keep pointer uniform fields live for C ABI while strictly enforcing zero hover brightening
-    let _abi_keep = (u.pointer_x + u.pointer_y + u.pointer_active + u.refraction_style) * 0.0;
+    // Keep legacy uniform slots live for C ABI & Naga reflection parity
+    let _abi_keep = (
+        u.pointer_x + u.pointer_y + u.pointer_active + u.pad_a
+        + u.refraction_style + u.rim_width + u.falloff
+        + u.fresnel_angle + u.fresnel_width + u.fresnel_two_sided
+        + u.edge_glow + u.ior
+    ) * 0.0;
 
     let actor_size = vec2<f32>(max(u.width, 1.0), max(u.height, 1.0));
     let actor_px = actor_uv * actor_size;
+    if (u.feather > 0.0) {
+        let extent = actor_size * 0.5;
+        let pad = u.feather;
+        let q = abs(actor_px - extent) - max(extent - vec2<f32>(pad * 1.08), vec2<f32>(0.0));
+        let d = length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0);
+        let weight = 1.0 - smoothstep(pad * 0.12, pad * 1.075, d);
+        let sample = sample_glass_backdrop_mix(actor_uv, 1.0);
+        let top_fade = smoothstep(pad * 0.94, pad * 1.075, actor_px.y);
+        let alpha = sample.a * weight * top_fade * 0.985;
+        return vec4<f32>(sample.rgb * alpha, alpha);
+    }
+
     let use_clip = u.clip_width >= 0.0 && u.clip_height >= 0.0;
     let b_origin = select(vec2<f32>(0.0), vec2<f32>(u.clip_left, u.clip_top), use_clip);
     let b_size = select(actor_size, vec2<f32>(u.clip_width, u.clip_height), use_clip);
@@ -379,6 +470,7 @@ fn fs_main(@location(0) actor_uv: vec2<f32>) -> @location(0) vec4<f32> {
     let local_uv = glass_px / glass_size;
 
     let shortest_side = min(glass_size.x, glass_size.y);
+    let longest_side = max(glass_size.x, glass_size.y);
     let r_clamped = clamp(u.corner_radius, 0.0, shortest_side * 0.5);
     var round_r = r_clamped;
     if ((glass_px.y < glass_size.y * 0.5 && u.corners_top < 0.5)
@@ -386,49 +478,70 @@ fn fs_main(@location(0) actor_uv: vec2<f32>) -> @location(0) vec4<f32> {
         round_r = 0.0;
     }
 
+    let scale = max(u.scale_factor, 1.0);
     let edge = estimate_analytic_edge(glass_px, half_size, round_r);
-    if (edge.alpha <= 0.0) {
+
+    // Exterior analytic Gaussian drop shadow (zero backdrop texture reads when outside glass!)
+    let allow_shadow = !use_clip && u.shadow_alpha > 0.001 && (u.corners_top >= 0.5 || u.corners_bottom >= 0.5);
+    if (edge.alpha <= 0.001) {
+        if (allow_shadow) {
+            let sh = eval_exterior_shadow(glass_px, half_size, round_r, scale);
+            let sh_a = sh * u.opacity_factor;
+            if (sh_a > 0.0005) {
+                return vec4<f32>(0.0, 0.0, 0.0, sh_a);
+            }
+        }
         return vec4<f32>(0.0);
     }
 
-    let scale = max(u.scale_factor, 1.0);
     let dist_from_side = edge.distance;
     let edge_opacity = edge.alpha;
     let dir = edge.dir;
-
-    let bezel = max(1.0, min(u.edge_size, shortest_side * 0.45));
-    var rim_radius = max(1.0, bezel * 0.36 * max(1.0, u.rim_width));
-    rim_radius = min(rim_radius, shortest_side * 0.45);
-    if (r_clamped > 0.0 && (u.corners_top >= 0.5 || u.corners_bottom >= 0.5)) {
-        rim_radius = min(rim_radius, max(1.0, r_clamped));
-    }
-    let refraction_band = rim_radius;
-    let lens_band = min(max(refraction_band, u.reach), shortest_side * 0.46);
-    // The 54-point control buttons exceed the frosted material's reach.
-    // Choose the lens from the shape too, independently of monitor scale.
-    let compact_lens = shortest_side <= 64.0 * scale && r_clamped >= 0.46 * shortest_side;
-    let full_area_lens = (compact_lens || u.reach >= shortest_side * 0.36) && u.strength > 0.001;
     let eff_blur = clamp(u.blur_mix, 0.0, 1.0);
 
-    let glow_width = max(1.5 * scale, refraction_band * select(0.65, 1.05, full_area_lens));
-    // Full-width backdrop strips have no physical rim. Window outlines belong
-    // to the foreground mask, never to a second independently lit glass edge.
-    let end_of_bevel = max(lens_band, glow_width) + 2.5 * scale;
     if (use_clip && u.inactive_tint >= 0.0) {
         let matte = vec3<f32>(u.inactive_tint);
         return vec4<f32>(matte * edge_opacity, edge_opacity);
     }
+
+    // Flat window glass or cornerless backdrop strips: undistorted crisp optical surface
     let flat_surface = use_clip || (u.corners_top < 0.5 && u.corners_bottom < 0.5);
-    if (flat_surface || (!full_area_lens && dist_from_side >= end_of_bevel)) {
+    if (flat_surface) {
+        var stage_uv = actor_uv;
+        if (use_clip && u.target_width > 0.0) {
+            stage_uv = (b_origin + lamp_position(local_uv) * glass_size) / actor_size;
+        }
+        let src = sample_glass_backdrop_mix(stage_uv, 0.0);
+        let flat = sample_glass_backdrop_mix(backdrop_sample_uv(stage_uv, vec2<f32>(0.0)), eff_blur);
+        let rgb = apply_optical_color(flat.rgb, stage_uv, actor_px, local_uv);
+        let final_a = edge_opacity * mix(src.a, flat.a, u.opacity_factor);
+        var out_rgb = mix(src.rgb, rgb, u.opacity_factor);
+        out_rgb = clamp(out_rgb + vec3<f32>(ign_dither(actor_px) * (1.2 / 255.0) + _abi_keep), vec3<f32>(0.0), vec3<f32>(1.0));
+        return vec4<f32>(out_rgb * final_a, final_a);
+    }
+
+    // Classify optical archetype:
+    //  - `round_button`: circular crystal toggle buttons (e.g. 64x64 CC circles)
+    //  - `dock_lens`: Dock floating stadium crystal lens
+    //  - Default: unified curved-bevel rounded cards / capsules / sliders / menus / IME
+    let round_button = u.dock_lens < 0.5
+        && longest_side <= shortest_side * 1.16
+        && r_clamped >= 0.44 * shortest_side
+        && u.strength > 0.001;
+    let carved_lens = (round_button || u.dock_lens > 0.5) && u.strength > 0.001;
+
+    let bevel_band = clamp(u.edge_size, 4.0 * scale, shortest_side * 0.47);
+    let bevel_pow = clamp(u.bevel_power, 1.5, 4.0);
+    let rim_glow_extent = max(bevel_band, u.rim_glow_len * scale * 5.0) + 2.5 * scale;
+
+    // Fast path for flat interiors of larger cards/menus/sliders (1 texture tap, zero rim overhead)
+    if (!carved_lens && dist_from_side >= rim_glow_extent) {
         let src = sample_glass_backdrop_mix(actor_uv, 0.0);
         let flat = sample_glass_backdrop_mix(backdrop_sample_uv(actor_uv, vec2<f32>(0.0)), eff_blur);
-        let local_luma = luma709(flat.rgb);
-        var rgb = apply_fused_luminosity(flat.rgb, actor_px, local_luma);
-        rgb = mix(rgb, vec3<f32>(u.tint_r, u.tint_g, u.tint_b), u.tint * u.tint_a);
-        rgb *= 1.0 - smoothstep(0.25, 1.0, local_uv.y) * u.shadow * 0.18;
+        let rgb = apply_optical_color(flat.rgb, actor_uv, actor_px, local_uv);
         let final_a = edge_opacity * mix(src.a, flat.a, u.opacity_factor);
-        var out_rgb = mix(src.rgb, clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)), u.opacity_factor);
-        out_rgb = clamp(out_rgb + vec3<f32>(ign_dither(actor_px) * (1.5 / 255.0) + _abi_keep), vec3<f32>(0.0), vec3<f32>(1.0));
+        var out_rgb = mix(src.rgb, rgb, u.opacity_factor);
+        out_rgb = clamp(out_rgb + vec3<f32>(ign_dither(actor_px) * (1.2 / 255.0) + _abi_keep), vec3<f32>(0.0), vec3<f32>(1.0));
         return vec4<f32>(out_rgb * final_a, final_a);
     }
 
@@ -436,212 +549,203 @@ fn fs_main(@location(0) actor_uv: vec2<f32>) -> @location(0) vec4<f32> {
     var grazing: f32 = 0.0;
     var bevel_dir = dir;
 
-    if (full_area_lens) {
-        // Unified C-infinity global convex stadium lens across 100% of the Dock / crystal pill:
-        //   - Continuous global distortion right across the middle (zero dead flat zone)
-        //   - Smoothly accelerates into bold curved edge refraction via pure analytic polynomial
-        //   - Mathematically ZERO piecewise bevel-to-center crease & ZERO horizontal midline shear!
+    if (round_button) {
+        // Circular crystal lens: carved concave center smoothly transitioning into steep
+        // curved-edge inward refraction + subtle outer rolled lip (Curved edge + Carved center).
+        let p_rel = glass_px - half_size;
+        let r_cap = max(shortest_side * 0.5, 1.0);
+        let radial = clamp(length(p_rel) / r_cap, 0.0, 1.0);
+        let r2 = radial * radial;
+        let rad_dir = select(dir, p_rel / max(length(p_rel), 0.001), length(p_rel) > 0.001);
+        bevel_dir = rad_dir;
+
+        // Carved center gently diverges interior rays (0 at center and 0 at perimeter)
+        let carve_mag = clamp(u.carve_depth, 0.0, 0.85) * radial * (1.0 - r2) * (r_cap * 0.24) * u.strength;
+
+        // Steep curved bevel pulls background dramatically around the circular rim
+        let t_edge = clamp(1.0 - dist_from_side / max(bevel_band, 1.0), 0.0, 1.0);
+        let reach_max = min(u.reach, r_cap * 1.18);
+        let reach_px = reach_max * pow(t_edge, bevel_pow) * u.strength;
+
+        // Narrow rolled outer lip catches outside perimeter color seamlessly
+        let lip_px = u.outer_lip * scale * (1.0 - smoothstep(0.0, 2.8 * scale, dist_from_side)) * u.strength;
+
+        disp_px = rad_dir * (carve_mag + lip_px - reach_px);
+        grazing = pow(t_edge, 1.65);
+    } else if (u.dock_lens > 0.5 && u.strength > 0.001) {
+        // Dock stadium crystal lens: subtle carved interior + bold curved top/bottom & end-cap bevel
         let p_rel = glass_px - half_size;
         let r_cap = max(min(half_size.x, half_size.y), 1.0);
-        let is_wide = half_size.x >= half_size.y;
         let straight_x = max(half_size.x - r_cap, 0.0);
-        let straight_y = max(half_size.y - r_cap, 0.0);
-
         let k_s = r_cap * 0.36;
-        var u_cap: f32 = 0.0;
-        var v_cap: f32 = 0.0;
-        if (is_wide) {
-            let ex_x = abs(p_rel.x) - straight_x;
-            let mag_x = 0.5 * (ex_x + sqrt(ex_x * ex_x + k_s * k_s));
-            let zero_x = 0.5 * (-straight_x + sqrt(straight_x * straight_x + k_s * k_s));
-            u_cap = sign(p_rel.x) * clamp((mag_x - zero_x) / max(r_cap - zero_x, 1.0), 0.0, 1.0);
-            v_cap = clamp(p_rel.y / r_cap, -1.0, 1.0);
-        } else {
-            let ex_y = abs(p_rel.y) - straight_y;
-            let mag_y = 0.5 * (ex_y + sqrt(ex_y * ex_y + k_s * k_s));
-            let zero_y = 0.5 * (-straight_y + sqrt(straight_y * straight_y + k_s * k_s));
-            u_cap = clamp(p_rel.x / r_cap, -1.0, 1.0);
-            v_cap = sign(p_rel.y) * clamp((mag_y - zero_y) / max(r_cap - zero_y, 1.0), 0.0, 1.0);
-        }
+        let ex_x = abs(p_rel.x) - straight_x;
+        let mag_x = 0.5 * (ex_x + sqrt(ex_x * ex_x + k_s * k_s));
+        let zero_x = 0.5 * (-straight_x + sqrt(straight_x * straight_x + k_s * k_s));
+        let u_cap = sign(p_rel.x) * clamp((mag_x - zero_x) / max(r_cap - zero_x, 1.0), 0.0, 1.0);
+        let v_cap = clamp(p_rel.y / r_cap, -1.0, 1.0);
+        let lens_vec = vec2<f32>(u_cap, v_cap);
+        let radial = clamp(length(lens_vec), 0.0, 1.0);
+        let r2 = radial * radial;
+        let lens_dir = select(dir, lens_vec / max(radial, 0.001), radial > 0.001);
+        bevel_dir = smooth_bevel_normal(glass_px, half_size, round_r, bevel_band, dir);
 
-        let radial = length(vec2<f32>(u_cap, v_cap));
-        // Concave center transitions into a rolled convex shoulder.
-        // Snell refraction at the air/glass interface, projected onto the backdrop.
-        let r = min(radial, 1.0);
-        let r2 = r * r;
-        let r4 = r2 * r2;
-        // A hollow core bends rays outward. The opposing convex slope
-        // takes over progressively and folds the scene back at the lip.
-        let hollow = clamp(u.carve_depth, 0.0, 0.85) * (1.0 - r2);
-        let slope = r * (0.52 * r2 + 3.20 * r4 * r2 - 0.92 * hollow);
-        let sin_i = slope * inverseSqrt(1.0 + slope * slope);
-        let sin_t = sin_i / max(1.001, u.ior);
-        let cos_t = sqrt(max(0.0001, 1.0 - sin_t * sin_t));
-        let optical_gain = (slope * cos_t - sin_t) /
-            (max(0.001, cos_t + slope * sin_t) * max(r, 0.001));
-        let u_body = (p_rel.x / max(half_size.x, 1.0)) * 0.14;
-        let v_body = (p_rel.y / max(half_size.y, 1.0)) * 0.14;
-        let lens_vec = select(
-            vec2<f32>(u_cap, v_cap + v_body * (1.0 - abs(v_cap))),
-            vec2<f32>(u_cap + u_body * (1.0 - abs(u_cap)), v_cap),
-            is_wide,
-        );
-        disp_px = -lens_vec * optical_gain * (r_cap * 0.75) * u.strength;
-        if (u.dock_lens > 0.5) {
-            // Roll the end ray towards the actual continuous corner normal.
-            // Blend only near the short ends, independent of the length of the Dock.
-            let end = smoothstep(0.0, r_cap, abs(p_rel.x) - straight_x);
-            let roll = exp(-dist_from_side / (0.20 * r_cap));
-            let travel = r_cap * (0.13 + 0.25 * roll) * u.strength;
-            disp_px = mix(disp_px, -dir * travel, end * roll);
-        }
-        grazing = r4;
-        let l_len = length(lens_vec);
-        bevel_dir = select(dir, lens_vec / max(l_len, 0.001), l_len > 0.001);
-    } else {
-        // Large frosted menus / popovers / IME / Launcher:
-        // Single C2 quintic smootherstep meniscus curve (ZERO t=0.58 inflection kink, ZERO 8px crease!)
-        bevel_dir = smooth_bevel_normal(glass_px, half_size, round_r, lens_band, dir);
-        let s = clamp(1.0 - dist_from_side / max(lens_band, 1.0), 0.0, 1.0);
-        let s2 = s * s;
-        let s3 = s2 * s;
-        // C2 quintic smootherstep: exact 0 value, 0 first deriv, 0 second deriv at interior boundary (s=0)
-        let smooth_c2 = s3 * (10.0 - 15.0 * s + 6.0 * s2);
-        let optical_curve = mix(s2 * (3.0 - 2.0 * s), smooth_c2, 0.65);
-        disp_px = -bevel_dir * optical_curve * (lens_band * 0.54) * u.strength;
-        grazing = s3;
+        // Gentle vertical/radial carved-center sculpting across the Dock pill
+        let carve_disp = lens_dir * (clamp(u.carve_depth, 0.0, 0.85) * radial * (1.0 - r2) * (r_cap * 0.16) * u.strength);
+
+        // Steep curved bevel along top, bottom, and rounded end caps
+        let t_edge = clamp(1.0 - dist_from_side / max(bevel_band, 1.0), 0.0, 1.0);
+        let reach_max = min(u.reach, r_cap * 1.08);
+        let reach_px = reach_max * pow(t_edge, bevel_pow) * u.strength;
+        let lip_px = u.outer_lip * scale * (1.0 - smoothstep(0.0, 2.6 * scale, dist_from_side)) * u.strength;
+
+        disp_px = carve_disp + bevel_dir * (lip_px - reach_px);
+        grazing = pow(t_edge, 1.70);
+    } else if (u.strength > 0.001) {
+        // Unified curved-bevel dome refraction for capsules, media cards, sliders, menus, popovers, IME
+        bevel_dir = smooth_bevel_normal(glass_px, half_size, round_r, bevel_band, dir);
+        let t_edge = clamp(1.0 - dist_from_side / max(bevel_band, 1.0), 0.0, 1.0);
+        let reach_max = min(u.reach, shortest_side * 0.48);
+        let reach_px = reach_max * pow(t_edge, bevel_pow) * u.strength;
+        let lip_px = u.outer_lip * scale * (1.0 - smoothstep(0.0, 2.5 * scale, dist_from_side)) * u.strength;
+        disp_px = bevel_dir * (lip_px - reach_px);
+        grazing = pow(t_edge, 1.80);
     }
 
-    let round_button = full_area_lens && max(glass_size.x, glass_size.y) < 1.2 * shortest_side && u.dock_lens < 0.5;
-    if (round_button) {
-        // Return the ray gradually near the perimeter for a curved reflection.
-        let lip = 1.0 - smoothstep(0.0, 0.095 * shortest_side, dist_from_side);
-        disp_px = mix(disp_px, -dir * shortest_side * 0.085, lip);
+    // Soft-knee displacement safety clamp so narrow surfaces never fold across their opposite rim
+    let disp_len = length(disp_px);
+    let max_disp = shortest_side * 0.52;
+    if (disp_len > max_disp * 0.80) {
+        let knee = max_disp * 0.80;
+        let ex = disp_len - knee;
+        let clamped_len = knee + ex / (1.0 + ex / max(max_disp - knee, 0.001));
+        disp_px *= clamped_len / max(disp_len, 0.001);
     }
-    let dispersion = clamp(u.rgb_fringing, 0.0, 1.0) * DISPERSION_RATIO;
+
+    // Tier-aware bevel clarity: keep frosted menus/launcher/cards genuinely frosted inside,
+    // while letting the outer curved bevel refract crisp bent highlights around corners.
+    let tier_rim_cap = mix(0.34, 0.68, smoothstep(0.18, 0.46, u.carve_depth));
+    let rim_focus = select(
+        select(
+            smoothstep(0.16, 0.92, grazing) * tier_rim_cap,
+            0.40 + 0.56 * smoothstep(0.06, 0.78, grazing),
+            u.dock_lens > 0.5,
+        ),
+        0.18 + 0.76 * smoothstep(0.10, 0.82, grazing),
+        round_button,
+    );
+    let local_blur = eff_blur * (1.0 - rim_focus);
+
+    // 7-tap continuous spectral dispersion along refracting edges
+    let dispersion = clamp(u.rgb_fringing, 0.0, 0.25) * (0.25 + 0.75 * smoothstep(0.04, 0.65, grazing));
     let source_color = sample_glass_backdrop_mix(actor_uv, 0.0);
-    // Limit colour separation to a small fraction of the button radius.
-    let fringe = select(dispersion * 0.72, max(dispersion, 0.085), round_button);
-    var aberration_px = disp_px * grazing * fringe;
+    let bg_color = sample_spectral_7tap(actor_uv, disp_px, dispersion, local_blur, scale);
 
-    if (full_area_lens && glass_size.x > 2.2 * glass_size.y) {
-        let ray_len = length(disp_px) + length(aberration_px);
-        let limit_px = shortest_side * 0.44;
-        let knee = limit_px * 0.74;
-        let excess = max(0.0, ray_len - knee);
-        let gain = min(1.0, (knee + excess / (1.0 + excess / max(limit_px - knee, 0.001))) / max(ray_len, 0.001));
-        disp_px *= gain;
-        aberration_px *= gain;
-    }
+    var out_rgb = apply_optical_color(bg_color.rgb, actor_uv, actor_px, local_uv);
 
-    // Recover detail on grazing rays continuously, including on shared backdrop buttons.
-    let rim_focus = smoothstep(0.0, 1.0, grazing) * select(0.28, 0.78, full_area_lens);
-    let focus = select(rim_focus, 0.32 + 0.62 * smoothstep(0.015, 0.82, grazing), round_button);
-    let bg_color = sample_dispersed_5tap(actor_uv, disp_px, aberration_px, dispersion, eff_blur * (1.0 - focus));
-    let local_luma = luma709(bg_color.rgb);
-    var out_rgb = apply_fused_luminosity(bg_color.rgb, actor_px, local_luma);
-    out_rgb = mix(out_rgb, vec3<f32>(u.tint_r, u.tint_g, u.tint_b), u.tint * u.tint_a);
+    // Rolled crystal wall shading & internal caustic arc on curved lenses
+    let d_log = dist_from_side / scale;
+    let face = luma709(out_rgb);
+    let behind = luma709(source_color.rgb);
 
-    // Directional Fresnel glare axis (fresnel_angle ≈ 1.5732 rad -> vertical TOP & BOTTOM edges,
-    // matching original Blur my Shell `refraction.js`: `(0.14 + 90) * pi / 180`!)
-    let glare_axis = vec2<f32>(cos(u.fresnel_angle), sin(u.fresnel_angle));
-    let glare_dot = dot(glare_axis, dir);
-    let glare_facing = abs(glare_dot);
-    let glare_vert = abs(glare_axis.y) >= abs(glare_axis.x);
-    let rim_p = abs(glass_px - half_size);
-    let straight_half = max(half_size - vec2<f32>(round_r), vec2<f32>(0.0));
-    let lit_p = select(rim_p.yx, rim_p, glare_vert);
-    let lit_straight = select(straight_half.yx, straight_half, glare_vert);
-    let lit_dir = select(abs(dir).yx, abs(dir), glare_vert);
-    let rim_pos = round_r * atan2(lit_dir.x, max(lit_dir.y, 0.0001))
-        + min(lit_p.x - lit_straight.x, 0.0)
-        + max(lit_straight.y - lit_p.y, 0.0);
-
-    let taper_r = max(round_r, 4.0);
-    let glare_lead = min(GLARE_TAPER_LEAD * taper_r, lit_straight.x);
-    let glare_tail = min(GLARE_TAPER_TAIL * taper_r, lit_straight.y);
-    var glare_taper = 1.0 - smoothstep(-glare_lead, round_r * HALF_PI + glare_tail + 0.001, rim_pos);
-    let off_axis = clamp((1.0 - max(abs(glare_axis.x), abs(glare_axis.y))) / 0.2928932, 0.0, 1.0);
-    glare_taper = mix(glare_taper, glare_facing, off_axis);
-    if (u.fresnel_two_sided < 0.5) {
-        glare_taper *= 1.0 - smoothstep(-0.2, 0.1, glare_dot);
-    }
-
-    // Colorful backdrop light bounce along edge
-    if (u.edge_glow > 0.001 && dist_from_side < glow_width) {
-        let glow_band = 1.0 - smoothstep(0.0, glow_width, dist_from_side);
-        let glow = edge_glow_color(actor_uv, bevel_dir, refraction_band, eff_blur);
-        let glow_amt = glow_band * glow_band * glow.a * u.edge_glow * select(0.75, 0.90, full_area_lens);
-        out_rgb = mix(out_rgb, clamp(glow.rgb * 1.15, vec3<f32>(0.0), vec3<f32>(1.0)), clamp(glow_amt, 0.0, 0.52));
-    }
-
-    // Authentic macOS directional TOP & BOTTOM razor-thin luminous white inner hairline
-    // (tapers smoothly through the 4 corners down the left/right edges — NOT uniform all around!)
-    let rim_dist = select(dist_from_side, dist_from_side - 0.45, u.edge_shadow > 0.001);
-    var hl = quartz_highlight(rim_dist, sqrt(scale), glare_taper, u.gloss) * edge_opacity;
-    hl *= mix(0.66, 1.0, luma709(out_rgb));
-    hl = min(hl, 0.58);
-    out_rgb = vec3<f32>(1.0) - (vec3<f32>(1.0) - out_rgb) * (1.0 - hl);
-    out_rgb *= 1.0 - smoothstep(0.25, 1.0, local_uv.y) * u.shadow * 0.18;
-
-    // Light concentrates along the rolled wall, strongest below a bright
-    // backdrop. Use the already refracted sample, with no extra texture reads.
-    if (full_area_lens && u.caustic_strength > 0.0) {
-        let band = (dist_from_side - 0.052 * shortest_side) / max(scale, 0.034 * shortest_side);
-        let light = exp(-band * band) * smoothstep(-0.3, 1.0, bevel_dir.y);
-        let gain = u.caustic_strength * light * (0.18 + 0.82 * local_luma);
-        out_rgb += (vec3<f32>(1.0) - out_rgb) * gain;
-    }
-    if (u.specular_strength > 0.001) {
-        let side = mix(SPECULAR_FAR_SIDE, 1.0, smoothstep(-0.65, 0.65, -glare_dot));
-        let core = quartz_ring(rim_dist, sqrt(scale), glare_taper) * sqrt(max(glare_taper, 0.0));
-        // Continuous unified thin white specular inner rim across ALL 4 edges
-        // (stronger on top/bottom via glare_taper, still crisp down both sides).
-        let side_whisper = quartz_ring(rim_dist, sqrt(scale), 0.72) * 0.34;
-        let wet_w = max(1.1 * scale, refraction_band * 0.10);
-        let wet_mask = smoothstep(-0.35, 0.35, rim_dist);
-        let wet_sheen = wet_mask * exp(-max(rim_dist, 0.0) / wet_w) * 0.13 * glare_taper * glare_taper;
-        // Match both value and slope of the flat interior before the fast path.
-        let taper = select(1.0 - smoothstep(0.25 * end_of_bevel, end_of_bevel, dist_from_side),
-            1.0, full_area_lens);
-        let roll = exp(-dist_from_side / max(1.0, 0.18 * shortest_side)) * taper;
-        let soft_light = mix(0.006, 0.064, smoothstep(-0.8, 0.9, -bevel_dir.y));
-        out_rgb += (vec3<f32>(1.0) - out_rgb) * soft_light * roll * u.specular_strength;
-        let spec = clamp((max(core, side_whisper) + wet_sheen) * side * edge_opacity * u.specular_strength, 0.0, 0.90);
-        out_rgb = vec3<f32>(1.0) - (vec3<f32>(1.0) - clamp(out_rgb, vec3<f32>(0.0), vec3<f32>(1.0))) * (1.0 - spec);
+    if (carved_lens && u.caustic_strength > 0.001) {
+        let c_band = (dist_from_side - 0.055 * shortest_side) / max(scale, 0.036 * shortest_side);
+        let c_light = exp(-c_band * c_band) * smoothstep(-0.25, 1.0, bevel_dir.y);
+        let c_gain = u.caustic_strength * c_light * (0.20 + 0.80 * face);
+        out_rgb += (vec3<f32>(1.0) - out_rgb) * c_gain;
     }
 
     if (round_button) {
-        let depth = dist_from_side / max(1.0, 0.052 * shortest_side);
-        let bevel = depth * exp(1.0 - depth);
-        let side = abs(dir.x);
-        out_rgb *= 1.0 - bevel * (0.045 + 0.09 * side);
-        out_rgb += (vec3<f32>(1.0) - out_rgb) * 0.065 * exp(-depth * 1.8) * (1.0 - side);
-    }
-    if (u.dock_lens > 0.5) {
-        // At 2x the dark outline is one physical sample, not one logical point.
-        // The vertical edge absorbs light while horizontal faces reflect it.
-        let side = smoothstep(0.04, 0.96, abs(dir.x));
-        let line = 1.0 - smoothstep(0.45, 1.45, dist_from_side);
-        let shoulder = exp(-dist_from_side / max(1.0, 2.25 * scale));
-        // The rolled inner wall attenuates the transmitted scene just beyond
-        // the polished lip. Use distance to the curved contour, not UV bands.
-        let wall = dist_from_side / (2.25 * scale);
+        // Subtle dark internal refraction ring right inside the bright outer lip (thick circular bevel)
+        let depth_n = d_log / 2.4;
+        let ring_trough = depth_n * exp(1.0 - depth_n);
+        let side_w = 0.62 + 0.38 * abs(dir.x);
+        out_rgb *= 1.0 - ring_trough * 0.19 * side_w;
+    } else if (u.dock_lens > 0.5) {
+        // Subtle rolled sidewall attenuation at Dock ends
+        let side = smoothstep(0.08, 0.94, abs(dir.x));
+        let wall = d_log / 2.25;
         let trough = wall * wall * exp(2.0 - 2.0 * wall);
-        let absorption = mix(0.28, 0.46, side) * line + 0.14 * side * trough;
-        out_rgb *= 1.0 - absorption;
-        let bounce = side * (1.0 - line) * shoulder * shoulder * 0.071;
-        out_rgb += (vec3<f32>(1.0) - out_rgb) * bounce;
+        out_rgb *= 1.0 - (0.12 * side * trough);
+    }
+
+    // Authentic macOS 27 physical-pixel-anchored dual-layer crystal rim (fitted to 2x Retina captures):
+    //  1) Inset razor-thin specular highlight (~1.5-2.0 physical px at 2x) driven by smooth vertical
+    //     `dir.y^2` + gated corner catchlights, tapering cleanly to near-zero on straight vertical sides.
+    //  2) Outermost ~1 physical px hairline: crisp ~28-34% dark on dark/midtone, softening to a
+    //     delicate ~10-14% silver-grey hairline over bright white backgrounds (never heavy black ink).
+    let px_unit = mix(1.0, scale, 0.25);
+    let d_edge = dist_from_side / px_unit;
+
+    if (u.specular_strength > 0.001) {
+        let ny2 = dir.y * dir.y;
+        var facing: f32 = 0.0;
+        var glow_dir: f32 = ny2;
+        if (round_button) {
+            let diag_tl = pow(max(dot(dir, vec2<f32>(-0.62, -0.78)), 0.0), 4.2);
+            let diag_br = pow(max(dot(dir, vec2<f32>(0.62, 0.78)), 0.0), 4.4) * 0.88;
+            let vert = pow(abs(dir.y), 2.4) * 0.68;
+            facing = clamp(0.03 + max(vert, max(diag_tl, diag_br) * 1.05), 0.0, 1.12);
+            glow_dir = max(ny2, max(diag_tl, diag_br));
+        } else {
+            let corner_gate = smoothstep(0.18, 0.72, abs(dir.y));
+            let diag_tl = pow(max(dot(dir, vec2<f32>(-0.62, -0.78)), 0.0), 4.5) * corner_gate;
+            let diag_br = pow(max(dot(dir, vec2<f32>(0.62, 0.78)), 0.0), 4.5) * corner_gate * 0.92;
+            // Deep atmospheric panels (Apps Launcher, carve_depth <= 0.16) keep a whisper ~0.12 side rim;
+            // cards, capsules, sliders, menus, notifications & Dock drop to ~0.02 on vertical sides.
+            let is_large_panel = 1.0 - smoothstep(0.15, 0.21, u.carve_depth);
+            let side_whisper = mix(0.02, 0.12, is_large_panel);
+            facing = clamp(side_whisper + max(ny2 * 0.94, max(diag_tl, diag_br) * 1.02), 0.0, 1.08);
+            glow_dir = max(ny2, max(diag_tl, diag_br));
+        }
+        let top_bias = mix(0.92, 1.0, smoothstep(-0.65, 0.65, -dir.y));
+
+        // Inset razor-sharp specular core sitting immediately inside the 1px outer hairline
+        let rim_d = d_edge - 0.72;
+        let core_w = mix(0.95, 1.32, clamp(facing, 0.0, 1.0));
+        let core_cov = smoothstep(-0.34, 0.42, rim_d) * (1.0 - smoothstep(core_w * 0.46, core_w + 0.44, rim_d));
+        let glow_len = max(u.rim_glow_len, 0.6);
+        let bevel_glow = smoothstep(-0.22, 0.55, rim_d) * 0.14 * exp(-max(d_log - 0.6, 0.0) / glow_len);
+        let wall_roll = exp(-d_log / max(2.0, 0.16 * (shortest_side / scale)))
+            * (1.0 - smoothstep(0.25 * rim_glow_extent, rim_glow_extent, dist_from_side));
+        let soft_light = mix(0.004, 0.032, smoothstep(-0.8, 0.9, -bevel_dir.y)) * wall_roll;
+
+        let rim_hue = clamp(out_rgb / max(face, 0.05), vec3<f32>(0.0), vec3<f32>(1.55));
+        let rim_light = mix(vec3<f32>(1.0), rim_hue, 0.24);
+        let ease_line = mix(0.94, max(0.42, 1.0 - 0.60 * u.rim_ease), smoothstep(0.36, 0.92, face));
+        let ease_glow = max(0.24, 1.0 - 0.62 * face);
+
+        let line_term = core_cov * (0.31 + 0.22 * u.gloss) * facing * ease_line;
+        let glow_term = bevel_glow * (0.08 + 0.92 * glow_dir) * ease_glow;
+        let spec_amt = clamp((line_term + glow_term + soft_light) * top_bias * u.specular_strength * edge_opacity, 0.0, 0.72);
+        out_rgb = clamp(
+            vec3<f32>(1.0) - (vec3<f32>(1.0) - out_rgb) * (vec3<f32>(1.0) - rim_light * spec_amt),
+            vec3<f32>(0.0),
+            vec3<f32>(1.0),
+        );
+    }
+
+    // Physical ~1px outermost hairline: crisp dark on dark/midtone, delicate silver-grey on white
+    let bright_bg = smoothstep(0.42, 0.90, max(behind, face));
+    if (u.dock_lens > 0.5) {
+        let side = smoothstep(0.08, 0.94, abs(dir.x));
+        let outer_line = 1.0 - smoothstep(0.30, 1.22, d_edge);
+        let dk_dark = mix(0.26, 0.42, side);
+        let dk_light = mix(0.10, 0.16, side);
+        out_rgb *= 1.0 - mix(dk_dark, dk_light, bright_bg) * outer_line;
     } else if (u.edge_shadow > 0.001) {
-        let outer_dark = 1.0 - smoothstep(0.55 * scale, 1.15 * scale, dist_from_side);
-        let dark_dir_w = mix(0.68, 1.0, glare_taper);
-        let dark_boost = mix(1.0, 1.45, smoothstep(0.45, 0.90, local_luma));
-        out_rgb *= 1.0 - clamp(0.52 * u.edge_shadow * dark_boost * dark_dir_w, 0.0, 0.85) * outer_dark;
+        let outer_dark = 1.0 - smoothstep(0.30, 1.18, d_edge);
+        let dark_amt = mix(1.05, 0.36, bright_bg) * u.edge_shadow * outer_dark;
+        out_rgb *= 1.0 - clamp(dark_amt, 0.0, 0.45);
     }
 
     out_rgb = mix(source_color.rgb, clamp(out_rgb, vec3<f32>(0.0), vec3<f32>(1.0)), u.opacity_factor);
-    out_rgb = clamp(out_rgb + vec3<f32>(ign_dither(actor_px) * (1.5 / 255.0) + _abi_keep), vec3<f32>(0.0), vec3<f32>(1.0));
+    out_rgb = clamp(out_rgb + vec3<f32>(ign_dither(actor_px) * (1.2 / 255.0) + _abi_keep), vec3<f32>(0.0), vec3<f32>(1.0));
 
     let final_opacity = edge_opacity * mix(source_color.a, bg_color.a, u.opacity_factor);
+    if (allow_shadow && final_opacity < 0.999) {
+        let sh = eval_exterior_shadow(glass_px, half_size, round_r, scale);
+        let sh_a = sh * (1.0 - final_opacity) * u.opacity_factor;
+        return vec4<f32>(out_rgb * final_opacity, final_opacity + sh_a);
+    }
     return vec4<f32>(out_rgb * final_opacity, final_opacity);
 }

@@ -6,7 +6,7 @@
  * 2-column grid with 10px gutters, 22px corner radius, 14px padding.
  */
 export const WIDGET_GUTTER = 10;
-export const WIDGET_RADIUS = 14;
+export const WIDGET_RADIUS = 20;
 export const WIDGET_MEDIUM_HEIGHT = 136;
 export const WIDGET_SMALL_HEIGHT = 106;
 

@@ -2,11 +2,11 @@ window { font-family: "$font", "Noto Sans CJK SC", sans-serif; font-size: ${body
 window headerbar label.title, window headerbar .title { font-weight: 600; }
 window headerbar .subtitle, window .caption { font-size: ${small}px; }
 window headerbar {
-    border-radius: 14px 14px 0 0;
-    box-shadow: inset 0 -1px 0 alpha(currentColor, 0.12), inset 0 1px 0 alpha(currentColor, 0.05);
+    border-radius: 0;
+    box-shadow: inset 0 -1px 0 alpha(currentColor, 0.06);
 }
-window .sidebar-pane headerbar { border-radius: 14px 0 0 0; }
-window .content-pane headerbar { border-radius: 0 14px 0 0; }
+window .sidebar-pane headerbar { border-radius: 0; }
+window .content-pane headerbar { border-radius: 0; }
 window headerbar button:not(.close):not(.maximize):not(.minimize) {
     transition: background-color ${feedbackMs}ms ease-out;
 }
@@ -22,7 +22,7 @@ window .navigation-sidebar row, window placessidebar row {
     min-height: ${row}px; border-radius: ${sidebar}px; padding: 0 6px;
 }
 window .navigation-sidebar row:selected, window placessidebar row:selected { background-color: $selection; }
-window headerbar button.flat:not(.close):not(.maximize):not(.minimize) { border-radius: 7px; }
+window headerbar button.flat:not(.close):not(.maximize):not(.minimize) { border-radius: 9999px; }
 window headerbar button.flat:hover:not(.close):not(.maximize):not(.minimize) { background-color: alpha(currentColor, 0.09); }
 window headerbar button.flat:active:not(.close):not(.maximize):not(.minimize),
 window headerbar button.flat:checked:not(.close):not(.maximize):not(.minimize) { background-color: alpha(currentColor, 0.15); }

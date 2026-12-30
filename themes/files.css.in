@@ -1,8 +1,9 @@
 window.nautilus-window .sidebar-pane row, window.cc-window .sidebar-pane row {
-    min-height: ${row}px; padding: 0 7px; margin: 1px 5px; border-radius: ${sidebar}px;
+    min-height: ${row}px; padding: 0 8px; margin: 1px 6px; border-radius: ${sidebar}px;
 }
 window.nautilus-window .sidebar-pane row:selected, window.cc-window .sidebar-pane row:selected {
-    background-color: $selection;
+    background-color: alpha(currentColor, 0.13);
+    box-shadow: none;
 }
 window.nautilus-window .sidebar-pane row:hover:not(:selected),
 window.nautilus-window gridview > child:hover:not(:selected),
@@ -15,7 +16,7 @@ window.nautilus-window gridview > child:selected:backdrop,
 window.nautilus-window columnview listview > row:selected:backdrop {
     background-color: #404146; color: #f2f2f5;
 }
-window.nautilus-window .sidebar-pane row image { -gtk-icon-size: 16px; }
+window.nautilus-window .sidebar-pane row image { -gtk-icon-size: 16px; color: #3b9eff; }
 window.nautilus-window .sidebar-pane row:backdrop image { opacity: 0.55; }
 window.nautilus-window headerbar .nautilus-pathbar button.current-dir { font-weight: 600; }
 window.nautilus-window gridview > child { border-radius: ${sidebar}px; padding: 4px; }
@@ -26,3 +27,118 @@ window.nautilus-window columnview listview > row:selected { background-color: $a
 window.nautilus-window columnview listview > row:selected .dim-label { opacity: 1; }
 window.nautilus-window columnview header button { font-size: ${small}px; font-weight: 600; }
 window.cc-window preferencesgroup > box > label { font-size: ${body}px; font-weight: 600; }
+
+window.nautilus-window gridview > child:selected {
+    background-color: transparent; box-shadow: none;
+}
+window.nautilus-window gridview > child:selected image {
+    background-color: alpha(currentColor, 0.13); border-radius: 9px;
+}
+window.nautilus-window gridview > child:selected label {
+    background-color: $accent; color: white; border-radius: 4px;
+}
+window.nautilus-window gridview > child:selected:backdrop label {
+    background-color: alpha(currentColor, 0.18);
+}
+window.nautilus-window rubberband {
+    background-color: rgba(10,132,255,0.18);
+    border: 1px solid rgba(76,163,255,0.82); border-radius: 2px;
+}
+window.cc-window .sidebar-pane headerbar {
+    padding-left: 6px; padding-right: 4px;
+}
+window.cc-window .sidebar-pane headerbar .title { font-size: 12.5px; }
+window.cc-window .sidebar-pane headerbar windowcontrols {
+    border-spacing: 7px;
+}
+/* The compositor clips the complete window, including split header bars. */
+window.nautilus-window .sidebar-pane headerbar,
+window.nautilus-window .content-pane headerbar,
+window.cc-window .sidebar-pane headerbar,
+window.cc-window .content-pane headerbar {
+    border-radius: 0;
+}
+window.cc-window .sidebar-pane headerbar windowcontrols.start {
+    margin-left: 2px; margin-right: 2px;
+}
+
+/* Paint the whole toolbar allocation, including AdwToolbarView's inset.
+ * Leave the CSD resize margin intact. Only the compositor clips outer corners.
+ * Match macOS 27 Finder: seamless content headerbar with floating capsule controls. */
+window.nautilus-window.background.csd headerbar,
+window.cc-window.background.csd headerbar,
+window.background.csd:not(.chromium):not(.popup):not(.tooltip) headerbar.titlebar {
+    border-radius: 0;
+    margin-top: 0;
+    box-shadow: inset 0 -1px 0 alpha(currentColor, 0.05);
+}
+window.nautilus-window.background.csd .content-pane headerbar,
+window.nautilus-window.background.csd .content-pane toolbarview > .top-bar,
+window.nautilus-window.background.csd .content-pane toolbarview > .top-bar.raised {
+    box-shadow: none;
+    border-bottom: none;
+}
+/* Hard guarantee across ALL GTK4/Libadwaita windows (Settings, Files, etc.) so Yaru/Adwaita
+ * never paints a second overlapping background or icon glyph behind/inside traffic lights. */
+window headerbar windowcontrols > button,
+window headerbar windowcontrols > button:hover,
+window headerbar windowcontrols > button:active,
+window headerbar windowcontrols > button:focus,
+window headerbar windowcontrols > button:focus-visible,
+window headerbar windowcontrols > button:checked,
+window headerbar windowcontrols > button:backdrop,
+window headerbar windowcontrols > button.titlebutton,
+window headerbar windowcontrols > button.circular,
+window headerbar windowcontrols > button.flat,
+window headerbar windowcontrols > button.minimize,
+window headerbar windowcontrols > button.maximize,
+window headerbar windowcontrols > button.close {
+    background: none;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    outline: none;
+    padding: 0;
+    margin: 0;
+    min-width: 14px;
+    min-height: 14px;
+}
+window .sidebar-pane headerbar windowcontrols > button > image,
+window headerbar windowcontrols > button > image {
+    color: transparent;
+    -gtk-icon-shadow: none;
+}
+window .sidebar-pane headerbar windowcontrols:hover > button > image,
+window .sidebar-pane headerbar windowcontrols > button:hover > image,
+window headerbar windowcontrols:hover > button > image,
+window headerbar windowcontrols > button:hover > image {
+    color: rgba(0, 0, 0, 0.68);
+}
+window .sidebar-pane headerbar windowcontrols:backdrop > button > image,
+window headerbar windowcontrols:backdrop > button > image {
+    color: transparent;
+}
+window.nautilus-window.background toolbarview > .top-bar,
+window.cc-window.background toolbarview > .top-bar {
+    margin-top: 0;
+    padding-top: 0;
+    border-radius: 0;
+    background-color: var(--headerbar-bg-color);
+    box-shadow: none;
+}
+window.nautilus-window.background toolbarview > .top-bar headerbar,
+window.cc-window.background toolbarview > .top-bar headerbar {
+    background: transparent;
+}
+/* navigation-sidebar's list padding must not inset the entire split pane. */
+window.nautilus-window.background .sidebar-pane,
+window.cc-window.background .sidebar-pane,
+window.nautilus-window.background .sidebar-pane toolbarview,
+window.cc-window.background .sidebar-pane toolbarview {
+    padding-top: 0;
+}
+window.nautilus-window.background .sidebar-pane headerbar,
+window.cc-window.background .sidebar-pane headerbar {
+    padding-top: 4px;
+}

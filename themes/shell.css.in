@@ -42,9 +42,9 @@ stage { font-family: $font; font-size: ${body}px; }
 .xde-calendar-arrow { width: 21px; color: white; font-size: 20px; border-radius: 10px; }
 .xde-calendar-arrow:hover { background-color: rgba(255,255,255,0.18); }
 
-/* Keep the specular edge inside the surface so rows do not move on hover. */
+/* Native shader owns the curved specular rim (no straight CSS inset double-rim). */
 .xde-cc-capsule, .xde-cc-media-card, .xde-cc-slider-card, .xde-cc-circle-btn {
-    box-shadow: inset 0 1px 0 rgba(255,255,255,0.19);
+    box-shadow: none;
     transition-duration: ${feedbackMs}ms;
 }
 .xde-cc-slider-track { background-color: rgba(8,12,19,0.24); }
@@ -81,12 +81,6 @@ stage { font-family: $font; font-size: ${body}px; }
 .screenshot-ui-panel,
 .resize-popup,
 .app-folder-dialog,
-.macos-apps-card,
-.xde-cc-media-card,
-.xde-cc-slider-card,
-.xde-cc-edit-drawer,
-.xde-widget-card,
-.xde-calendar-week,
 .xde-dock-tooltip {
     border-radius: ${menu}px !important;
 }
@@ -254,3 +248,61 @@ stage { font-family: $font; font-size: ${body}px; }
 .message.xde-notice .message-action-bin > StButton:hover {
     background-color: $accent;
 }
+
+/* Match each native clipping radius instead of applying menu geometry to all surfaces. */
+.xde-toolbar-popover { border-radius: 15px !important; }
+.macos-apps-card { border-radius: 25px !important; }
+.xde-cc-media-card { border-radius: 32px !important; }
+.xde-cc-slider-card { border-radius: 32px !important; }
+.xde-cc-edit-drawer, .xde-widget-card, .xde-calendar-week,
+.xde-nc-root .message.xde-notice, .xde-nc-root .xde-nc-empty-card.xde-glass-surface,
+.notification-banner, .notification-banner.xde-glass-surface .message,
+.xde-native-banner, .xde-native-banner.xde-glass-surface .message {
+    border-radius: 20px !important;
+}
+.xde-nc-root { spacing: 7px; }
+.xde-nc-header { padding: 2px 4px; }
+.xde-nc-title { font-size: 18px; font-weight: 600; }
+.xde-nc-list { padding: 0; spacing: 7px; }
+.xde-nc-footer { spacing: 7px; padding: 5px 0; }
+.xde-nc-clear-pill { padding: 0; width: 23px; height: 23px; border-radius: 99px; }
+.xde-nc-edit-pill { padding: 4px 13px; font-size: 12px; }
+.xde-nc-root .message.xde-notice { padding: 11px 12px !important; }
+
+/* Finder-style desktop selection keeps the image and title separate. */
+.xde-desktop-icon, .xde-desktop-icon:hover, .xde-desktop-icon.selected,
+.xde-desktop-icon:active {
+    padding: 2px 0;
+    border: none;
+    background-color: transparent;
+    transition-duration: 0ms;
+}
+.xde-desktop-icon-box { spacing: 2px; }
+.xde-desktop-file-image { padding: 4px; border-radius: 8px; }
+.xde-desktop-icon.selected .xde-desktop-file-image {
+    background-color: rgba(28, 29, 34, 0.55);
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,0.18);
+}
+.xde-desktop-icon .xde-desktop-icon-label {
+    max-width: 96px; padding: 1px 4px; font-size: 11px; border-radius: 4px;
+}
+.xde-desktop-icon.selected .xde-desktop-icon-label {
+    background-color: $accent; color: white; text-shadow: none;
+}
+
+/* Four 64px cells, three 12px gutters. */
+.xde-cc-content, .xde-cc-row, .xde-cc-circle-row, .xde-cc-left-col { spacing: 12px; }
+.xde-cc-capsule, .xde-cc-focus-pill { padding: 0 14px; border-radius: 32px; }
+.xde-cc-capsule-inner, .xde-cc-focus-inner { spacing: 7px; }
+.xde-cc-icon-badge { width: 36px; height: 36px; }
+.xde-cc-content .xde-cc-pill-title, .xde-cc-content .xde-cc-media-title,
+.xde-cc-content .xde-cc-slider-title { font-size: 12px; font-weight: 600; }
+.xde-cc-content .xde-cc-pill-sub { font-size: 11px; }
+.xde-cc-media-card { padding: 12px 14px; spacing: 3px; }
+.xde-cc-media-controls { margin-top: 1px; spacing: 7px; }
+.xde-cc-slider-card { padding: 11px 16px 6px; spacing: 1px; }
+.xde-cc-slider-card .xde-cc-slider-track { background-color: transparent; }
+.xde-cc-slider-card .xde-cc-slider-rail { box-shadow: none; }
+.xde-cc-edit-pill { padding: 4px 10px; }
+.xde-cc-audio-output { background-color: rgba(255,255,255,0.18); border-radius: 13px; color: white; }
+.xde-cc-audio-output:hover { background-color: rgba(255,255,255,0.30); }

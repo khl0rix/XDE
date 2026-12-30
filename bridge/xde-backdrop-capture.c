@@ -6,11 +6,34 @@ struct _XdeBackdropCapture {
 
     float blur_radius;
     float scale_factor;
+    float last_cap_scale;
     gboolean live_input;
+    int pad_off_x;
+    int pad_off_y;
     XdeKawasePyramid pyr;
 };
 
 G_DEFINE_FINAL_TYPE (XdeBackdropCapture, xde_backdrop_capture, CLUTTER_TYPE_EFFECT)
+
+static gboolean
+xde_backdrop_capture_modify_paint_volume (ClutterEffect      *effect G_GNUC_UNUSED,
+                                          ClutterPaintVolume *volume)
+{
+    /* Expand paint volume by the 16px logical padded capture margin so Mutter
+     * never culls live backdrop recapture when content moves just outside the panel. */
+    const float pad = 16.0f;
+    graphene_point3d_t origin;
+    clutter_paint_volume_get_origin (volume, &origin);
+    float w = clutter_paint_volume_get_width (volume);
+    float h = clutter_paint_volume_get_height (volume);
+
+    origin.x -= pad;
+    origin.y -= pad;
+    clutter_paint_volume_set_origin (volume, &origin);
+    clutter_paint_volume_set_width (volume, w + 2.0f * pad);
+    clutter_paint_volume_set_height (volume, h + 2.0f * pad);
+    return TRUE;
+}
 
 static void
 xde_backdrop_capture_paint_node (ClutterEffect           *effect,
@@ -32,21 +55,26 @@ xde_backdrop_capture_paint_node (ClutterEffect           *effect,
     CoglContext *ctx = source_fb ? cogl_framebuffer_get_context (source_fb) : self->pyr.ctx;
 
     if (source_fb && ctx && bw > 1.0f && bh > 1.0f) {
+        float rscale = clutter_actor_get_resource_scale (actor);
+        float phys_scale = MAX (MAX (1.0f, self->scale_factor), MAX (1.0f, rscale));
+        int pad_px = (int) roundf (16.0f * phys_scale);
         XdeBlitGeometry geom;
-        if (xde_compute_blit_geometry (source_fb, bw, bh, &geom)) {
-            /* Frozen input (set_live_input FALSE, e.g. overview transitions):
-             * reuse the last pyramid instead of re-blitting + re-blurring on
-             * every paint. Mirrors the standalone glass effect's reuse_frozen
-             * condition. NOTE: not compiled on the dev machine (no Mutter
-             * headers); verify on the GNOME 50 target. */
+        int pad_x = 0, pad_y = 0;
+        if (xde_compute_blit_geometry_padded (source_fb, bw, bh, pad_px, &geom,
+                                              NULL, NULL, NULL, NULL, &pad_x, &pad_y)) {
+            ClutterStageView *view = clutter_paint_context_get_stage_view (paint_context);
+            float vscale = (view && clutter_stage_view_get_framebuffer (view) == source_fb)
+                               ? clutter_stage_view_get_scale (view)
+                               : 0.0f;
+            self->last_cap_scale = vscale > 0.0f ? vscale : phys_scale;
+            self->pad_off_x = pad_x;
+            self->pad_off_y = pad_y;
             gboolean reuse_frozen = !self->live_input &&
                                     self->pyr.have_capture &&
                                     self->pyr.down[0].texture != NULL &&
                                     ABS (self->pyr.last_phys_w - geom.phys_w) <= 1 &&
                                     ABS (self->pyr.last_phys_h - geom.phys_h) <= 1;
             if (!reuse_frozen) {
-                float rscale = clutter_actor_get_resource_scale (actor);
-                float phys_scale = MAX (MAX (1.0f, self->scale_factor), MAX (1.0f, rscale));
                 XdeKawaseConfig kcfg = xde_kawase_compute (self->blur_radius * phys_scale);
                 if (xde_pyramid_ensure (&self->pyr, ctx, geom.phys_w, geom.phys_h, kcfg.passes)) {
                     xde_pyramid_capture_and_blur (&self->pyr, source_fb, paint_context,
@@ -73,6 +101,7 @@ static void
 xde_backdrop_capture_class_init (XdeBackdropCaptureClass *klass)
 {
     G_OBJECT_CLASS (klass)->dispose = xde_backdrop_capture_dispose;
+    CLUTTER_EFFECT_CLASS (klass)->modify_paint_volume = xde_backdrop_capture_modify_paint_volume;
     CLUTTER_EFFECT_CLASS (klass)->paint_node = xde_backdrop_capture_paint_node;
 }
 
@@ -81,8 +110,12 @@ xde_backdrop_capture_init (XdeBackdropCapture *self)
 {
     self->blur_radius = 12.0f;
     self->scale_factor = 1.0f;
+    self->last_cap_scale = 1.0f;
     self->live_input = TRUE;
+    self->pad_off_x = 0;
+    self->pad_off_y = 0;
     self->pyr.active_passes = -1;
+    self->pyr.active_wide_passes = -1;
 }
 
 /**
@@ -151,32 +184,47 @@ xde_backdrop_capture_invalidate (XdeBackdropCapture *self)
  * xde_backdrop_capture_peek_textures: (skip)
  */
 gboolean
-xde_backdrop_capture_peek_textures (XdeBackdropCapture *self,
-                                    CoglTexture       **out_blur_tex,
-                                    float              *out_blur_rw,
-                                    float              *out_blur_rh,
-                                    CoglTexture       **out_sharp_tex,
-                                    float              *out_sharp_rw,
-                                    float              *out_sharp_rh,
-                                    int                *out_raw_x,
-                                    int                *out_raw_y,
-                                    int                *out_phys_w,
-                                    int                *out_phys_h)
+xde_backdrop_capture_peek_textures (XdeBackdropCapture  *self,
+                                    CoglTexture        **out_blur_tex,
+                                    float               *out_blur_rw,
+                                    float               *out_blur_rh,
+                                    CoglTexture        **out_sharp_tex,
+                                    float               *out_sharp_rw,
+                                    float               *out_sharp_rh,
+                                    CoglTexture        **out_wide_tex,
+                                    float               *out_wide_rw,
+                                    float               *out_wide_rh,
+                                    int                 *out_raw_x,
+                                    int                 *out_raw_y,
+                                    int                 *out_phys_w,
+                                    int                 *out_phys_h,
+                                    int                 *out_pad_x,
+                                    int                 *out_pad_y,
+                                    CoglFramebuffer    **out_source_fb,
+                                    float               *out_cap_scale)
 {
     if (!self || !self->pyr.have_capture || !self->pyr.down[0].texture ||
         self->pyr.last_phys_w <= 1 || self->pyr.last_phys_h <= 1)
         return FALSE;
 
     XdeFboTarget *blur_rt = xde_pyramid_blurred_target (&self->pyr);
+    XdeFboTarget *wide_rt = xde_pyramid_wide_target (&self->pyr);
     *out_blur_tex = blur_rt->texture;
     *out_blur_rw = (float) blur_rt->used_w / (float) MAX (1, blur_rt->width);
     *out_blur_rh = (float) blur_rt->used_h / (float) MAX (1, blur_rt->height);
     *out_sharp_tex = self->pyr.down[0].texture;
     *out_sharp_rw = (float) self->pyr.down[0].used_w / (float) MAX (1, self->pyr.down[0].width);
     *out_sharp_rh = (float) self->pyr.down[0].used_h / (float) MAX (1, self->pyr.down[0].height);
+    if (out_wide_tex) *out_wide_tex = wide_rt->texture;
+    if (out_wide_rw) *out_wide_rw = (float) wide_rt->used_w / (float) MAX (1, wide_rt->width);
+    if (out_wide_rh) *out_wide_rh = (float) wide_rt->used_h / (float) MAX (1, wide_rt->height);
     *out_raw_x = self->pyr.last_raw_x;
     *out_raw_y = self->pyr.last_raw_y;
     *out_phys_w = self->pyr.last_phys_w;
     *out_phys_h = self->pyr.last_phys_h;
+    if (out_pad_x) *out_pad_x = self->pad_off_x;
+    if (out_pad_y) *out_pad_y = self->pad_off_y;
+    if (out_source_fb) *out_source_fb = self->pyr.last_source_fb;
+    if (out_cap_scale) *out_cap_scale = self->last_cap_scale;
     return TRUE;
 }
