@@ -55,9 +55,11 @@ compute_glass_shadow_pad (const XdeGlassEffect *self)
         return 0.0f;
     if (!self->corners_top && !self->corners_bottom)
         return 0.0f;
-    if (self->mat.shadow_alpha <= 0.001f || self->opacity_factor <= 0.001f)
+    if (self->opacity_factor <= 0.001f)
         return 0.0f;
-    return ceilf (self->mat.shadow_blur * 2.4f + fabsf (self->mat.shadow_y) + 6.0f);
+    if (self->mat.shadow_alpha <= 0.001f)
+        return 2.0f; /* Preserve exterior 1-physical-px hairline even without drop shadow (e.g. Launcher) */
+    return MAX (2.0f, ceilf (self->mat.shadow_blur * 2.4f + fabsf (self->mat.shadow_y) + 6.0f));
 }
 
 static gboolean
@@ -245,18 +247,31 @@ xde_glass_effect_paint (ClutterEffect           *effect,
 
     /* Fast path: sample directly from parent's shared XdeBackdropCapture (0 extra blits, 0 extra FBOs!) */
     if (self->shared_capture) {
-        CoglTexture *blur_tex = NULL, *sharp_tex = NULL, *wide_tex = NULL;
+        CoglTexture *blur_tex = NULL, *mid_tex = NULL, *sharp_tex = NULL, *wide_tex = NULL;
         CoglFramebuffer *cap_source_fb = NULL;
         float cap_scale = 1.0f;
-        float blur_rw = 1.0f, blur_rh = 1.0f, sharp_rw = 1.0f, sharp_rh = 1.0f, wide_rw = 1.0f, wide_rh = 1.0f;
+        float blur_rw = 1.0f, blur_rh = 1.0f, mid_rw = 1.0f, mid_rh = 1.0f;
+        float sharp_rw = 1.0f, sharp_rh = 1.0f, wide_rw = 1.0f, wide_rh = 1.0f;
         int cap_rx = 0, cap_ry = 0, cap_pw = 1, cap_ph = 1, cap_pad_x = 0, cap_pad_y = 0;
         if (xde_backdrop_capture_peek_textures (self->shared_capture,
                                                 &blur_tex, &blur_rw, &blur_rh,
+                                                &mid_tex, &mid_rw, &mid_rh,
                                                 &sharp_tex, &sharp_rw, &sharp_rh,
                                                 &wide_tex, &wide_rw, &wide_rh,
                                                 &cap_rx, &cap_ry, &cap_pw, &cap_ph,
                                                 &cap_pad_x, &cap_pad_y,
                                                 &cap_source_fb, &cap_scale)) {
+            /* Zero-cost multi-mip pyramid reuse: CrystalClearLens circular buttons in
+             * UltraClear / BalancedClear sample the silky ~5pt mid-blur mip (down[2] @ 2x,
+             * down[1] @ 1x) instead of heavy 13.5pt frosted up[1], restoring 3D crystal
+             * droplet refraction with zero extra FBOs and zero raw sharp_tex text ghosts. */
+            gboolean use_mid_blur = (self->tier == XDE_MATERIAL_CRYSTAL_CLEAR_LENS) &&
+                                    mid_tex != NULL &&
+                                    self->clarity <= XDE_CLARITY_BALANCED_CLEAR &&
+                                    (self->tint_amount < 0.0f || self->tint_amount < 0.68f);
+            CoglTexture *chosen_blur_tex = use_mid_blur ? mid_tex : blur_tex;
+            float chosen_blur_rw = use_mid_blur ? mid_rw : blur_rw;
+            float chosen_blur_rh = use_mid_blur ? mid_rh : blur_rh;
             float sc = MAX (1.0f, self->scale_factor);
             float eff_sc = cap_scale > 0.0f ? cap_scale : sc;
             float sub_ox = (self->shared_off_x * eff_sc + (float) cap_pad_x) / (float) MAX (1, cap_pw);
@@ -322,10 +337,10 @@ xde_glass_effect_paint (ClutterEffect           *effect,
             if (!self->output_pipe || self->pipe_ctx != ctx) {
                 g_clear_object (&self->output_pipe);
                 self->pipe_ctx = ctx;
-                self->output_pipe = xde_make_pipe3 (ctx, blur_tex, sharp_tex, wide_tex,
+                self->output_pipe = xde_make_pipe3 (ctx, chosen_blur_tex, sharp_tex, wide_tex,
                                                     XDE_SHADER_LIQUID_GLASS_FUSED, FALSE);
             } else {
-                cogl_pipeline_set_layer_texture (self->output_pipe, 0, blur_tex);
+                cogl_pipeline_set_layer_texture (self->output_pipe, 0, chosen_blur_tex);
                 cogl_pipeline_set_layer_texture (self->output_pipe, 1, sharp_tex);
                 cogl_pipeline_set_layer_texture (self->output_pipe, 2, wide_tex);
             }
@@ -334,7 +349,7 @@ xde_glass_effect_paint (ClutterEffect           *effect,
                 ? clutter_stage_view_get_scale (view)
                 : eff_sc;
             update_fused_uniforms (self, self->output_pipe, bw, bh, uniform_scale,
-                                   blur_rw, blur_rh, sharp_rw, sharp_rh, wide_rw, wide_rh,
+                                   chosen_blur_rw, chosen_blur_rh, sharp_rw, sharp_rh, wide_rw, wide_rh,
                                    sub_ox, sub_oy, sub_sx, sub_sy, tile_alpha);
 
             float spad = compute_glass_shadow_pad (self);
@@ -503,48 +518,44 @@ apply_continuous_tint_slider (XdeGlassEffect *self, float amount)
 {
     XdeGlassMaterialConfig base = xde_material_get_preset_with_clarity (
         (XdeMaterialTier) self->tier, XDE_CLARITY_BALANCED_CLEAR);
+    XdeGlassMaterialConfig clear_ref = xde_material_get_preset_with_clarity (
+        (XdeMaterialTier) self->tier, XDE_CLARITY_ULTRA_CLEAR);
+    XdeGlassMaterialConfig frost_ref = xde_material_get_preset_with_clarity (
+        (XdeMaterialTier) self->tier, XDE_CLARITY_FROSTED);
     float dark_tint;
-    float max_mult;
-    float blur_mult;
-    float refr_mult;
-    float disp_mult;
+    float tint_max;
+    float blur_r;
+    float refr_strength;
+    float disp_fringe;
     if (amount <= 0.35f) {
         float t = amount / 0.35f;
-        /* Preserve authentic macOS 27 frosted depth on menus, popovers, notifications & Launcher
-         * even at tint = 0.0 (Clear mode), while keeping crystal lenses airy and optical. */
-        float min_blur_mult = 0.45f;
-        if (self->tier == XDE_MATERIAL_FROSTED_LIQUID_GLASS)
-            min_blur_mult = 0.72f;
-        else if (self->tier == XDE_MATERIAL_DEEP_ATMOSPHERIC_GLASS)
-            min_blur_mult = 0.78f;
-        else if (self->tier == XDE_MATERIAL_CAPSULE_LIQUID_GLASS)
-            min_blur_mult = 0.62f;
-        dark_tint = t * 0.22f;
-        max_mult = 0.60f + (1.0f - 0.60f) * t;
-        blur_mult = min_blur_mult + (1.0f - min_blur_mult) * t;
-        refr_mult = 1.16f + (1.0f - 1.16f) * t;
-        disp_mult = 1.28f + (1.0f - 1.28f) * t;
+        dark_tint = clear_ref.tint + (base.tint - clear_ref.tint) * t;
+        tint_max = clear_ref.tint_max + (base.tint_max - clear_ref.tint_max) * t;
+        blur_r = clear_ref.blur_radius + (base.blur_radius - clear_ref.blur_radius) * t;
+        refr_strength = clear_ref.strength + (base.strength - clear_ref.strength) * t;
+        disp_fringe = clear_ref.rgb_fringing + (base.rgb_fringing - clear_ref.rgb_fringing) * t;
     } else {
         float t = (amount - 0.35f) / 0.65f;
-        dark_tint = 0.22f + (0.48f - 0.22f) * t;
-        max_mult = 1.0f + (1.68f - 1.0f) * t;
-        blur_mult = 1.0f + (1.85f - 1.0f) * t;
-        refr_mult = 1.0f + (0.52f - 1.0f) * t;
-        disp_mult = 1.0f + (0.52f - 1.0f) * t;
+        float high_tint = MIN (0.56f, frost_ref.tint + 0.08f);
+        float high_max = MIN (0.82f, frost_ref.tint_max + 0.08f);
+        float high_blur = MIN (64.0f, base.blur_radius * 1.85f);
+        dark_tint = base.tint + (high_tint - base.tint) * t;
+        tint_max = base.tint_max + (high_max - base.tint_max) * t;
+        blur_r = base.blur_radius + (high_blur - base.blur_radius) * t;
+        refr_strength = base.strength * (1.0f - 0.48f * t);
+        disp_fringe = base.rgb_fringing * (1.0f - 0.48f * t);
     }
-    if (self->tier == XDE_MATERIAL_CRYSTAL_CLEAR_LENS)
-        dark_tint *= 0.5f;
 
     self->mat.tint = dark_tint;
-    self->mat.tint_max = CLAMP (base.tint_max * max_mult, dark_tint, 0.80f);
+    self->mat.tint_max = CLAMP (tint_max, dark_tint, 0.82f);
     self->mat.tint_r = 0.13f;
     self->mat.tint_g = 0.14f;
     self->mat.tint_b = 0.16f;
     self->mat.tint_a = 1.0f;
-    self->mat.strength = base.strength * refr_mult;
-    self->mat.rgb_fringing = base.rgb_fringing * disp_mult;
+    self->mat.strength = refr_strength;
+    self->mat.rgb_fringing = disp_fringe;
     if (!self->has_blur_override)
-        self->mat.blur_radius = CLAMP (base.blur_radius * blur_mult, 1.2f, 64.0f);
+        self->mat.blur_radius = CLAMP (blur_r, 1.2f, 64.0f);
 }
 
 static void

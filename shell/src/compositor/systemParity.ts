@@ -467,7 +467,7 @@ export class SystemParity {
                 banner.add_style_class_name('xde-native-banner');
                 this._glass.attach(banner, {
                     tier: MaterialTier.FrostedLiquidGlass,
-                    cornerRadius: 14, interactivePointer: false,
+                    cornerRadius: 20, interactivePointer: false,
                 });
                 this._overlayGlassActors.add(banner);
                 banner.connect('destroy', () => this._overlayGlassActors.delete(banner));

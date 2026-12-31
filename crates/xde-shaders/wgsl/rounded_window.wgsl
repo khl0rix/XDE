@@ -14,8 +14,8 @@ struct RoundedWindowParams {
     border_b: f32,
     border_a: f32,
     scale_factor: f32,
-    pad_b: f32,
-    pad_c: f32,
+    uv_origin_x: f32,
+    uv_origin_y: f32,
 };
 
 @group(0) @binding(0) var src_tex: texture_2d<f32>;
@@ -35,8 +35,9 @@ fn continuous_rounded_sdf(pos: vec2<f32>, b_min: vec2<f32>, b_max: vec2<f32>, ra
         let p_norm = pow(pow(m.x, exp_n) + pow(m.y, exp_n), 1.0 / exp_n);
         let gx = pow(m.x / p_norm, exp_n - 1.0);
         let gy = pow(m.y / p_norm, exp_n - 1.0);
-        let grad_len = max(length(vec2<f32>(gx, gy)), 0.5);
-        return (p_norm - r) / grad_len;
+        let grad_len = length(vec2<f32>(gx, gy));
+        let denom = mix(1.0, grad_len, smoothstep(0.0, 0.45, p_norm / max(r, 1.0e-4)));
+        return (p_norm - r) / max(denom, 0.1);
     }
     return (m.x + m.y) + min(max(p.x, p.y), 0.0) - r;
 }
@@ -45,7 +46,8 @@ fn continuous_rounded_sdf(pos: vec2<f32>, b_min: vec2<f32>, b_max: vec2<f32>, ra
 fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
     let scale = max(u.scale_factor, 1.0);
     let px_w = 1.0 / scale; // Exact 1 physical pixel in logical actor units
-    let pos = uv / max(vec2<f32>(u.pixel_step_x, u.pixel_step_y), vec2<f32>(1.0e-6));
+    let uv_step = max(vec2<f32>(u.pixel_step_x, u.pixel_step_y), vec2<f32>(1.0e-7));
+    let pos = (uv - vec2<f32>(u.uv_origin_x, u.uv_origin_y)) / uv_step;
     let b_min = vec2<f32>(u.bounds_left, u.bounds_top);
     let b_max = vec2<f32>(u.bounds_right, u.bounds_bottom);
 
@@ -59,36 +61,30 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
     var out_color = color;
 
     if (u.border_width > 0.01 && u.border_a > 0.001) {
-        // Distance strictly inward from the single unified continuous outer contour!
-        // Also gate by local surface opacity (current pixel + 1px inward toward window center)
-        // so Electron/Chromium transparent outer padding NEVER gets a floating hairline in mid-air,
-        // while real translucent GTK glass & opaque windows keep 100% unbroken uniform borders.
+        // Distance strictly inward from the single unified continuous outer contour.
+        // Gate by local surface opacity (current pixel + 1 physical px inward toward center)
+        // so Electron/Chromium transparent outer padding never gets a floating hairline in mid-air.
         let dist_in = -outer_d;
         let center = (b_min + b_max) * 0.5;
         let to_center = center - pos;
         let to_len = max(length(to_center), 1.0e-4);
-        let step_uv = (to_center / to_len) * px_w * vec2<f32>(u.pixel_step_x, u.pixel_step_y);
+        let step_uv = (to_center / to_len) * px_w * uv_step;
         let inner_a = textureSample(src_tex, src_samp, clamp(uv + step_uv, vec2<f32>(0.0), vec2<f32>(1.0))).a;
         let content_cov = smoothstep(0.28, 0.62, min(color.a, inner_a));
 
-        // Authentic macOS 27 Finder dual-layer window hairline (physical-pixel-anchored):
-        //  1) Outermost 1 physical px dark hairline framing the window against dark, bright & overlapping surfaces.
-        //  2) Inset 1-1.5 physical px subtle luminous inner catchlight on dark windows (subtle on light windows).
+        // Clean interior-only macOS 27 Finder catchlight hairline (Yadokari spatial separation:
+        // exterior 1-physical-px dark framing line lives strictly outside in `window_shadow.wgsl`,
+        // so interior bright catchlight never fights a dark band inside the contour!).
         let dist_phys = dist_in * scale;
         let px_unit = mix(1.0, scale, 0.25);
         let y = clamp((pos.y - b_min.y) / max(1.0, b_max.y - b_min.y), 0.0, 1.0);
         let luma = dot(color.rgb, vec3<f32>(0.2126, 0.7152, 0.0722)) / max(color.a, 0.001);
         let is_light = smoothstep(0.45, 0.85, luma);
 
-        let dark_band = 1.0 - smoothstep(0.35, 1.15 * px_unit, dist_phys);
-        let dark_w = dark_band * content_cov * mix(0.46, 0.20, is_light) * clamp(u.border_a * 2.4, 0.30, 0.56);
-        var rim_rgb = mix(color.rgb, vec3<f32>(0.0), dark_w);
-
-        let inner_d = dist_phys - 0.88 * px_unit;
-        let light_band = smoothstep(-0.28, 0.35, inner_d) * (1.0 - smoothstep(0.65 * px_unit, 1.55 * px_unit, inner_d));
-        let light_ink = vec3<f32>(u.border_r, u.border_g, u.border_b) * (1.0 - is_light);
-        let light_w = light_band * content_cov * mix(1.0, 0.62, y) * (u.border_a * 0.78) * (1.0 - is_light * 0.72);
-        rim_rgb = mix(rim_rgb, light_ink * color.a, light_w);
+        let light_band = 1.0 - smoothstep(0.45 * px_unit, 1.45 * px_unit, dist_phys);
+        let light_ink = vec3<f32>(u.border_r, u.border_g, u.border_b);
+        let light_w = light_band * content_cov * mix(1.0, 0.60, y) * (u.border_a * mix(0.88, 0.28, is_light));
+        let rim_rgb = mix(color.rgb, light_ink * color.a, light_w);
         out_color = vec4<f32>(rim_rgb, color.a);
     }
 

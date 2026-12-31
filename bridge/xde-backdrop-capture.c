@@ -188,6 +188,9 @@ xde_backdrop_capture_peek_textures (XdeBackdropCapture  *self,
                                     CoglTexture        **out_blur_tex,
                                     float               *out_blur_rw,
                                     float               *out_blur_rh,
+                                    CoglTexture        **out_mid_tex,
+                                    float               *out_mid_rw,
+                                    float               *out_mid_rh,
                                     CoglTexture        **out_sharp_tex,
                                     float               *out_sharp_rw,
                                     float               *out_sharp_rh,
@@ -209,9 +212,19 @@ xde_backdrop_capture_peek_textures (XdeBackdropCapture  *self,
 
     XdeFboTarget *blur_rt = xde_pyramid_blurred_target (&self->pyr);
     XdeFboTarget *wide_rt = xde_pyramid_wide_target (&self->pyr);
+    int want_mid = (self->last_cap_scale >= 1.5f) ? 3 : 2;
+    XdeFboTarget *mid_rt = blur_rt;
+    while (want_mid > 0 && (want_mid > self->pyr.active_wide_passes || !self->pyr.down[want_mid].texture))
+        want_mid--;
+    if (want_mid > 0 && self->pyr.down[want_mid].texture)
+        mid_rt = &self->pyr.down[want_mid];
+
     *out_blur_tex = blur_rt->texture;
     *out_blur_rw = (float) blur_rt->used_w / (float) MAX (1, blur_rt->width);
     *out_blur_rh = (float) blur_rt->used_h / (float) MAX (1, blur_rt->height);
+    if (out_mid_tex) *out_mid_tex = mid_rt->texture;
+    if (out_mid_rw) *out_mid_rw = (float) mid_rt->used_w / (float) MAX (1, mid_rt->width);
+    if (out_mid_rh) *out_mid_rh = (float) mid_rt->used_h / (float) MAX (1, mid_rt->height);
     *out_sharp_tex = self->pyr.down[0].texture;
     *out_sharp_rw = (float) self->pyr.down[0].used_w / (float) MAX (1, self->pyr.down[0].width);
     *out_sharp_rh = (float) self->pyr.down[0].used_h / (float) MAX (1, self->pyr.down[0].height);

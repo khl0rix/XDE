@@ -66,6 +66,7 @@ export class MacOSControlCenter {
     private _mediaTitle: any = null;
     private _mediaControls: any = null;
     private _mediaArtist: any = null;
+    private _mediaArtIcon: any = null;
     private _mediaPlayIcon: any = null;
     private _activeMprisBus: string | null = null;
 
@@ -238,7 +239,7 @@ export class MacOSControlCenter {
         trackActor(this._root);
         trackActor(this._content);
 
-        this._sharedGroup = this._glass.createSharedGroup(this._root, 10.5, captureAnchor);
+        this._sharedGroup = this._glass.createSharedGroup(this._root, 13.5, captureAnchor);
 
         // 0. Privacy indicator pill (auto-shown when recording/mic active)
         this._privacyPill = new St.BoxLayout({
@@ -437,9 +438,14 @@ export class MacOSControlCenter {
         });
 
         const artRow = new St.BoxLayout({ style: 'spacing: 7px;', y_align: Clutter.ActorAlign.START });
+        this._mediaArtIcon = new St.Icon({
+            icon_name: 'audio-x-generic-symbolic',
+            icon_size: 20,
+            visible: false,
+        });
         const artBox = new St.Bin({
             style_class: 'xde-cc-media-art',
-            child: new St.Icon({ icon_name: 'audio-x-generic-symbolic', icon_size: 24 }),
+            child: this._mediaArtIcon,
         });
         artRow.add_child(artBox);
         card.add_child(artRow);
@@ -458,25 +464,25 @@ export class MacOSControlCenter {
         this._mediaArtist.visible = false;
 
         const controls = new St.BoxLayout({ style_class: 'xde-cc-media-controls', x_align: Clutter.ActorAlign.CENTER });
-        const mkCtrl = (iconName: string, method: string) => {
+        const mkCtrl = (iconName: string, method: string, iconSize: number) => {
             const b = new St.Button({ style_class: 'xde-cc-media-btn', reactive: true });
-            const ic = new St.Icon({ icon_name: iconName, icon_size: 16 });
+            const ic = new St.Icon({ icon_name: iconName, icon_size: iconSize });
             b.set_child(ic);
             b.connect('clicked', () => this._callMpris(method));
             return { b, ic };
         };
-        const prev = mkCtrl('media-skip-backward-symbolic', 'Previous');
-        const play = mkCtrl('media-playback-start-symbolic', 'PlayPause');
-        const next = mkCtrl('media-skip-forward-symbolic', 'Next');
+        const prev = mkCtrl('media-seek-backward-symbolic', 'Previous', 17);
+        const play = mkCtrl('media-playback-start-symbolic', 'PlayPause', 22);
+        const next = mkCtrl('media-seek-forward-symbolic', 'Next', 17);
         this._mediaPlayIcon = play.ic;
         controls.add_child(prev.b);
         controls.add_child(play.b);
         controls.add_child(next.b);
-        controls.opacity = 100;
+        controls.opacity = 112;
         this._mediaControls = controls;
         card.add_child(controls);
 
-        this._sharedGroup?.attachCapsule(card, MaterialTier.CapsuleLiquidGlass, 32, true);
+        this._sharedGroup?.attachCapsule(card, MaterialTier.CapsuleLiquidGlass, 34, true);
         return card;
     }
 
@@ -1007,7 +1013,11 @@ export class MacOSControlCenter {
             fx?.set_active_glow?.(active ? 1.0 : 0.0);
         };
 
-        applyActive(this._darkBtn, this._darkFx, isDark);
+        // Keep Appearance circle as sleek translucent dark glass in Dark Mode (matching macOS 27),
+        // only illuminating bright white active glow on Light Mode / Night Light / Focus when active.
+        applyActive(this._darkBtn, this._darkFx, false);
+        if (this._darkBtn)
+            this._darkBtn.accessible_name = isDark ? 'Appearance: Dark' : 'Appearance: Light';
         applyActive(this._nightBtn, this._nightFx, isNight);
         applyActive(this._focusBtn, this._focusFx, isDnd);
         this._focusBadge.style_class = isDnd ? 'xde-cc-icon-badge active' : 'xde-cc-icon-badge muted';
@@ -1024,7 +1034,8 @@ export class MacOSControlCenter {
                         const [names] = conn.call_finish(res).deep_unpack() as [string[]];
                         const player = names.find(n => n.startsWith('org.mpris.MediaPlayer2.'));
                         this._activeMprisBus = player ?? null;
-                        if (isActorAlive(this._mediaControls)) this._mediaControls.opacity = player ? 255 : 100;
+                        if (isActorAlive(this._mediaControls)) this._mediaControls.opacity = player ? 255 : 112;
+                        if (isActorAlive(this._mediaArtIcon)) this._mediaArtIcon.visible = Boolean(player);
                         if (!player) {
                             if (this._mediaTitle) this._mediaTitle.text = 'Not Playing';
                             if (this._mediaArtist) this._mediaArtist.visible = false;

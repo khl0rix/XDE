@@ -44,7 +44,7 @@ interface ManagedGlass {
 export function glassTintBlurMultiplier(tint: number): number {
     const t = Math.max(0, Math.min(1, Number.isFinite(tint) ? tint : 0.35));
     if (t <= 0.35)
-        return 0.45 + (1.0 - 0.45) * (t / 0.35);
+        return 0.78 + (1.0 - 0.78) * (t / 0.35);
     return 1.0 + (1.9 - 1.0) * ((t - 0.35) / 0.65);
 }
 
@@ -116,7 +116,7 @@ export class SharedBackdropGroup {
         this._clarityKey = key;
         const mult = tint !== undefined
             ? glassTintBlurMultiplier(tint)
-            : mode === GlassClarityMode.UltraClear ? 0.45
+            : mode === GlassClarityMode.UltraClear ? 0.78
             : mode === GlassClarityMode.Frosted ? 1.48 : 1.0;
         this._capture?.set_blur_radius?.(Math.max(2.0, this._baseBlur * mult));
         for (const entry of this._children.values()) {
@@ -347,7 +347,7 @@ export class GlassManager {
      * Places a clean `captureAnchor` BELOW the feathered `halo` so `XdeBackdropCapture`
      * always captures unblurred live stage pixels (for crisp edge refraction and flicker-free
      * animations) while `halo` renders the full ambient frosted surround behind gaps. */
-    public addPanelSurround(overlay: any, root: any, fadeActor = root, blurRadius = 22): any {
+    public addPanelSurround(overlay: any, root: any, fadeActor = root, blurRadius = 22, insetX = 0): any {
         const pad = 116;
         const captureAnchor = new St.Widget({ reactive: false, visible: false });
         const halo = new St.Widget({ reactive: false, visible: false });
@@ -376,8 +376,9 @@ export class GlassManager {
             if (!isActorAlive(halo) || !fx?.set_feather) return;
             halo.visible = mapped && this.clarityMode() !== GlassClarityMode.Opaque;
             if (!halo.visible) return;
-            halo.set_position(root.x - pad, root.y - pad);
-            halo.set_size(root.width + 2 * pad, root.height + 2 * pad);
+            const visW = Math.max(1, root.width - 2 * insetX);
+            halo.set_position(root.x + insetX - pad, root.y - pad);
+            halo.set_size(visW + 2 * pad, root.height + 2 * pad);
             halo.translation_x = root.translation_x;
             halo.translation_y = root.translation_y;
             halo.opacity = fadeActor.opacity;

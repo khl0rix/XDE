@@ -30,9 +30,11 @@ G_DEFINE_FINAL_TYPE (XdeSpotlightEffect, xde_spotlight_effect, CLUTTER_TYPE_EFFE
 static float
 compute_spotlight_shadow_pad (const XdeSpotlightEffect *self)
 {
-    if (self->mat.shadow_alpha <= 0.001f || self->opacity_factor <= 0.001f)
+    if (self->opacity_factor <= 0.001f)
         return 0.0f;
-    return ceilf (self->mat.shadow_blur * 2.4f + fabsf (self->mat.shadow_y) + 6.0f);
+    if (self->mat.shadow_alpha <= 0.001f)
+        return 2.0f;
+    return MAX (2.0f, ceilf (self->mat.shadow_blur * 2.4f + fabsf (self->mat.shadow_y) + 6.0f));
 }
 
 static gboolean
@@ -65,28 +67,28 @@ spotlight_refresh_material (XdeSpotlightEffect *self)
     if (self->tint_amount >= 0.0f) {
         XdeGlassMaterialConfig base = xde_material_get_preset_with_clarity (
             XDE_MATERIAL_CAPSULE_LIQUID_GLASS, XDE_CLARITY_BALANCED_CLEAR);
+        XdeGlassMaterialConfig clear_ref = xde_material_get_preset_with_clarity (
+            XDE_MATERIAL_CAPSULE_LIQUID_GLASS, XDE_CLARITY_ULTRA_CLEAR);
+        XdeGlassMaterialConfig frost_ref = xde_material_get_preset_with_clarity (
+            XDE_MATERIAL_CAPSULE_LIQUID_GLASS, XDE_CLARITY_FROSTED);
         float a = self->tint_amount;
-        float dark_tint, max_mult, blur_mult, refr_mult, disp_mult;
         if (a <= 0.35f) {
             float t = a / 0.35f;
-            dark_tint = t * 0.22f;
-            max_mult = 0.52f + (1.0f - 0.52f) * t;
-            blur_mult = 0.45f + (1.0f - 0.45f) * t;
-            refr_mult = 1.22f + (1.0f - 1.22f) * t;
-            disp_mult = 1.35f + (1.0f - 1.35f) * t;
+            self->mat.tint = clear_ref.tint + (base.tint - clear_ref.tint) * t;
+            self->mat.tint_max = clear_ref.tint_max + (base.tint_max - clear_ref.tint_max) * t;
+            self->mat.blur_radius = clear_ref.blur_radius + (base.blur_radius - clear_ref.blur_radius) * t;
+            self->mat.strength = clear_ref.strength + (base.strength - clear_ref.strength) * t;
+            self->mat.rgb_fringing = clear_ref.rgb_fringing + (base.rgb_fringing - clear_ref.rgb_fringing) * t;
         } else {
             float t = (a - 0.35f) / 0.65f;
-            dark_tint = 0.22f + (0.48f - 0.22f) * t;
-            max_mult = 1.0f + (1.68f - 1.0f) * t;
-            blur_mult = 1.0f + (1.85f - 1.0f) * t;
-            refr_mult = 1.0f + (0.52f - 1.0f) * t;
-            disp_mult = 1.0f + (0.52f - 1.0f) * t;
+            float high_tint = MIN (0.54f, frost_ref.tint + 0.08f);
+            float high_max = MIN (0.80f, frost_ref.tint_max + 0.08f);
+            self->mat.tint = base.tint + (high_tint - base.tint) * t;
+            self->mat.tint_max = CLAMP (base.tint_max + (high_max - base.tint_max) * t, self->mat.tint, 0.80f);
+            self->mat.blur_radius = CLAMP (base.blur_radius * (1.0f + 0.85f * t), 1.2f, 64.0f);
+            self->mat.strength = base.strength * (1.0f - 0.48f * t);
+            self->mat.rgb_fringing = base.rgb_fringing * (1.0f - 0.48f * t);
         }
-        self->mat.tint = dark_tint;
-        self->mat.tint_max = CLAMP (base.tint_max * max_mult, dark_tint, 0.80f);
-        self->mat.blur_radius = CLAMP (base.blur_radius * blur_mult, 1.2f, 64.0f);
-        self->mat.strength = base.strength * refr_mult;
-        self->mat.rgb_fringing = base.rgb_fringing * disp_mult;
     }
 }
 
@@ -110,8 +112,12 @@ xde_spotlight_effect_paint_node (ClutterEffect           *effect,
     CoglContext *ctx = source_fb ? cogl_framebuffer_get_context (source_fb) : self->pipe_ctx;
 
     if (source_fb && ctx && bw > 1.0f && bh > 1.0f && self->opacity_factor > 0.001f) {
+        ClutterStageView *view = clutter_paint_context_get_stage_view (paint_context);
+        float vscale = (view && clutter_stage_view_get_scale (view) >= 1.0f)
+            ? clutter_stage_view_get_scale (view)
+            : 0.0f;
         float rscale = clutter_actor_get_resource_scale (actor);
-        float phys_scale = MAX (MAX (1.0f, self->scale_factor), MAX (1.0f, rscale));
+        float phys_scale = vscale >= 1.0f ? vscale : MAX (MAX (1.0f, self->scale_factor), MAX (1.0f, rscale));
         int pad_px = (int) roundf (16.0f * phys_scale);
         XdeBlitGeometry geom;
         float sub_ox = 0.0f, sub_oy = 0.0f, sub_sx = 1.0f, sub_sy = 1.0f;
@@ -134,7 +140,8 @@ xde_spotlight_effect_paint_node (ClutterEffect           *effect,
                     cogl_pipeline_set_layer_texture (self->output_pipe, 2, wide_rt->texture);
                 }
 
-                float sc = MAX (1.0f, self->scale_factor);
+                float sc = phys_scale;
+                float geom_ratio = sc / MAX (1.0f, self->scale_factor);
                 CoglPipeline *op = self->output_pipe;
                 xde_set_u1f (op, "width", bw * sc);
                 xde_set_u1f (op, "height", bh * sc);
@@ -151,19 +158,19 @@ xde_spotlight_effect_paint_node (ClutterEffect           *effect,
                 xde_set_u1f (op, "sub_scale_y", sub_sy);
                 xde_set_u1f (op, "blur_mix", self->blur_mix);
 
-                xde_set_u1f (op, "pill_cx", self->pill_cx);
-                xde_set_u1f (op, "pill_cy", self->pill_cy);
-                xde_set_u1f (op, "pill_hw", self->pill_hw);
-                xde_set_u1f (op, "pill_hh", self->pill_hh);
-                xde_set_u1f (op, "bubble_a_x", self->b_x[0]);
-                xde_set_u1f (op, "bubble_a_r", self->b_r[0]);
-                xde_set_u1f (op, "bubble_b_x", self->b_x[1]);
-                xde_set_u1f (op, "bubble_b_r", self->b_r[1]);
-                xde_set_u1f (op, "bubble_c_x", self->b_x[2]);
-                xde_set_u1f (op, "bubble_c_r", self->b_r[2]);
-                xde_set_u1f (op, "bubble_d_x", self->b_x[3]);
-                xde_set_u1f (op, "bubble_d_r", self->b_r[3]);
-                xde_set_u1f (op, "metaball_k", self->metaball_k);
+                xde_set_u1f (op, "pill_cx", self->pill_cx * geom_ratio);
+                xde_set_u1f (op, "pill_cy", self->pill_cy * geom_ratio);
+                xde_set_u1f (op, "pill_hw", self->pill_hw * geom_ratio);
+                xde_set_u1f (op, "pill_hh", self->pill_hh * geom_ratio);
+                xde_set_u1f (op, "bubble_a_x", self->b_x[0] * geom_ratio);
+                xde_set_u1f (op, "bubble_a_r", self->b_r[0] * geom_ratio);
+                xde_set_u1f (op, "bubble_b_x", self->b_x[1] * geom_ratio);
+                xde_set_u1f (op, "bubble_b_r", self->b_r[1] * geom_ratio);
+                xde_set_u1f (op, "bubble_c_x", self->b_x[2] * geom_ratio);
+                xde_set_u1f (op, "bubble_c_r", self->b_r[2] * geom_ratio);
+                xde_set_u1f (op, "bubble_d_x", self->b_x[3] * geom_ratio);
+                xde_set_u1f (op, "bubble_d_r", self->b_r[3] * geom_ratio);
+                xde_set_u1f (op, "metaball_k", self->metaball_k * geom_ratio);
                 xde_set_u1f (op, "active_idx", (float) self->active_idx);
 
                 xde_set_u1f (op, "strength", self->mat.strength);

@@ -46,6 +46,8 @@ function drawRoundedRect(cr: any, x: number, y: number, w: number, h: number, r:
     cr.closePath();
 }
 
+const NC_SHADOW_X = 44;
+
 interface CachedNcCard {
     card: any;
     notif: any;
@@ -636,27 +638,27 @@ export class PanelPopovers {
 
             const isLightBg = Main.panel?.has_style_class_name?.('macos-panel-light-bg') ?? false;
             drawRoundedRect(cr, bodyX, bodyY, bodyW, bodyH, radius);
-            if (isLightBg) cr.setSourceRGBA(0, 0, 0, 0.22);
-            else cr.setSourceRGBA(1, 1, 1, 0.34);
+            if (isLightBg) cr.setSourceRGBA(0, 0, 0, 0.20);
+            else cr.setSourceRGBA(1, 1, 1, 0.28);
             cr.fill();
 
             // Positive terminal nub on right
-            const nubH = bodyH * 0.40;
+            const nubH = bodyH * 0.36;
             const nubX = bodyX + bodyW + nubGap;
             const nubY = bodyY + (bodyH - nubH) * 0.5;
             cr.newSubPath();
             cr.arc(nubX, nubY + nubH * 0.5, nubH * 0.5, -Math.PI / 2, Math.PI / 2);
             cr.closePath();
-            if (isLightBg) cr.setSourceRGBA(0, 0, 0, 0.44);
-            else cr.setSourceRGBA(1, 1, 1, 0.50);
+            if (isLightBg) cr.setSourceRGBA(0, 0, 0, 0.38);
+            else cr.setSourceRGBA(1, 1, 1, 0.44);
             cr.fill();
 
             // Inner charge fill clipped to capsule (charging = macOS green #34c759, low <= 20% = red #ff3b30)
             const fillW = bodyW * (pct / 100);
-            let fillR = isLightBg ? 0.08 : 1.0;
-            let fillG = isLightBg ? 0.09 : 1.0;
-            let fillB = isLightBg ? 0.11 : 1.0;
-            let fillA = isLightBg ? 0.90 : 0.96;
+            let fillR = isLightBg ? 0.10 : 0.94;
+            let fillG = isLightBg ? 0.11 : 0.95;
+            let fillB = isLightBg ? 0.13 : 0.97;
+            let fillA = isLightBg ? 0.86 : 0.88;
             let darkText = isLightBg ? (pct < 52) : (pct >= 52);
             if (charging) {
                 fillR = 0.204; fillG = 0.780; fillB = 0.349; fillA = 0.96;
@@ -731,9 +733,25 @@ export class PanelPopovers {
         ];
         for (const m of modes) {
             const r = new St.Button({ style_class: 'xde-pop-action-row', x_expand: true, reactive: true });
-            const box = new St.BoxLayout({ style_class: 'xde-pop-mode-inner' });
-            box.add_child(new St.Icon({ icon_name: m.icon, icon_size: 14, y_align: Clutter.ActorAlign.CENTER }));
-            box.add_child(new St.Label({ text: m.label, style_class: 'xde-pop-item-label', x_expand: true, y_align: Clutter.ActorAlign.CENTER }));
+            const box = new St.BoxLayout({
+                style_class: 'xde-pop-mode-inner',
+                x_expand: true,
+                x_align: Clutter.ActorAlign.FILL,
+                y_align: Clutter.ActorAlign.CENTER,
+            });
+            const badge = new St.Bin({
+                style_class: 'xde-pop-mode-badge',
+                child: new St.Icon({ icon_name: m.icon, icon_size: 13 }),
+                y_align: Clutter.ActorAlign.CENTER,
+            });
+            box.add_child(badge);
+            box.add_child(new St.Label({
+                text: m.label,
+                style_class: 'xde-pop-item-label',
+                x_expand: true,
+                x_align: Clutter.ActorAlign.START,
+                y_align: Clutter.ActorAlign.CENTER,
+            }));
             r.set_child(box);
             r.connect('clicked', () => {
                 this._power.setProfile(m.id);
@@ -802,7 +820,7 @@ export class PanelPopovers {
             const [ex, ey] = ev.get_coords();
             const [rx, ry] = this._ncRoot.get_transformed_position();
             const [rw, rh] = this._ncRoot.get_transformed_size();
-            if (ex < rx || ex > rx + rw || ey < ry || ey > ry + rh) {
+            if (ex < rx + NC_SHADOW_X || ex > rx + rw - NC_SHADOW_X || ey < ry || ey > ry + rh) {
                 this.closeNotificationCenter();
                 return Clutter.EVENT_STOP;
             }
@@ -823,11 +841,12 @@ export class PanelPopovers {
             return Clutter.EVENT_PROPAGATE;
         });
 
-        // Frameless right-edge container (ZERO background drawer box — just floating cards!)
+        // Frameless right-edge container (ZERO background drawer box — just floating cards!
+        // Includes transparent 36px horizontal shadow gutters so St.ScrollView never clips shadows.)
         this._ncRoot = new St.BoxLayout({
             vertical: true,
             style_class: 'xde-nc-root',
-            width: 356,
+            width: 356 + NC_SHADOW_X * 2,
             reactive: true,
         });
 
@@ -851,15 +870,23 @@ export class PanelPopovers {
             y_expand: false,
             x_expand: true,
         });
-        this._ncList = new St.BoxLayout({ vertical: true, style_class: 'xde-nc-list' });
-        scroll.set_child(this._ncList);
+        // Direct St.ScrollView child clips to its content_box (inside its own CSS padding),
+        // so keep zero padding on the viewport wrapper and put the shadow-gutter padding on `_ncList`.
+        const viewport = new St.BoxLayout({ vertical: true, x_expand: true });
+        this._ncList = new St.BoxLayout({ vertical: true, style_class: 'xde-nc-list', x_expand: true });
+        viewport.add_child(this._ncList);
+        scroll.set_child(viewport);
         this._ncRoot.add_child(scroll);
 
         this._ncScroll = scroll;
         this._ncWidgets = this._buildWidgets();
         this._ncWidgets.visible = false;
         this._ncList.add_child(this._ncWidgets);
-        const footer = new St.BoxLayout({ style_class: 'xde-nc-footer', x_align: Clutter.ActorAlign.CENTER });
+        const footer = new St.BoxLayout({
+            style_class: 'xde-nc-footer',
+            x_align: Clutter.ActorAlign.CENTER,
+            translation_y: -38,
+        });
         const settingsBtn = new St.Button({ label: 'Edit Widgets', style_class: 'xde-nc-edit-pill', reactive: true });
         settingsBtn.connect('clicked', () => {
             this._ncWidgets.visible = !this._ncWidgets.visible;
@@ -886,11 +913,11 @@ export class PanelPopovers {
 
         this._ncOverlay.add_child(this._ncRoot);
         try { this._ncOverlay.set_offscreen_redirect?.(0 as any); } catch { /* ignore */ }
-        const ncCaptureAnchor = this._glass.addPanelSurround(this._ncOverlay, this._ncRoot, this._ncRoot, 22);
+        const ncCaptureAnchor = this._glass.addPanelSurround(this._ncOverlay, this._ncRoot, this._ncRoot, 22, NC_SHADOW_X);
         Main.uiGroup.add_child(this._ncOverlay);
 
         // Capture clean stage below surround halo before cards, header text and children paint.
-        this._ncGlass = this._glass.createSharedGroup(this._ncRoot, 14, ncCaptureAnchor);
+        this._ncGlass = this._glass.createSharedGroup(this._ncRoot, 17, ncCaptureAnchor);
         this._ncGlass.attachCapsule(preferences, MaterialTier.CapsuleLiquidGlass, 13);
         this._ncGlass.attachCapsule(clearBtn, MaterialTier.CapsuleLiquidGlass, 13);
         this._ncGlass.attachCapsule(settingsBtn, MaterialTier.CapsuleLiquidGlass, 14);
@@ -1086,9 +1113,14 @@ export class PanelPopovers {
     }
 
     private _sizeNotificationList(): void {
-        const available = Math.max(80, this._ncOverlay.height - this._ncRoot.y - 98);
+        const available = Math.max(80, this._ncOverlay.height - this._ncRoot.y - 72);
         const [, natural] = this._ncList.get_preferred_height(this._ncRoot.width);
+        const overflows = Math.ceil(natural) > available;
         this._ncScroll.height = Math.min(available, Math.ceil(natural) + 2);
+        if (overflows)
+            this._ncScroll.add_style_class_name('xde-nc-scroll-overflow');
+        else
+            this._ncScroll.remove_style_class_name('xde-nc-scroll-overflow');
     }
 
     public getNcReuseStats() {
@@ -1482,8 +1514,8 @@ export class PanelPopovers {
             const ncW = Math.min(356, Math.max(280, mon.width - 28));
             this._ncOverlay.set_position(mon.x, mon.y);
             this._ncOverlay.set_size(mon.width, mon.height);
-            this._ncRoot.width = ncW;
-            this._ncRoot.set_position(mon.width - ncW - 13, panelH + 10);
+            this._ncRoot.width = ncW + NC_SHADOW_X * 2;
+            this._ncRoot.set_position(mon.width - ncW - 13 - NC_SHADOW_X, panelH + 10);
             this._ncRoot.height = -1;
             this._ncGlass?.syncAll();
         }

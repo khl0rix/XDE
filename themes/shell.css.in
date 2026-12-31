@@ -47,6 +47,8 @@ stage { font-family: $font; font-size: ${body}px; }
     box-shadow: none;
     transition-duration: ${feedbackMs}ms;
 }
+.xde-cc-circle-btn { color: rgba(255, 255, 255, 0.84); }
+.xde-cc-circle-btn.active { color: #14161a; }
 .xde-cc-slider-track { background-color: rgba(8,12,19,0.24); }
 .xde-cc-media-btn:hover, .xde-cc-circle-btn:hover { box-shadow: inset 0 0 0 1px rgba(255,255,255,0.38); }
 .xde-dock-dot.running { box-shadow: 0 1px 2px rgba(0,0,0,0.38); }
@@ -250,9 +252,10 @@ stage { font-family: $font; font-size: ${body}px; }
 }
 
 /* Match each native clipping radius instead of applying menu geometry to all surfaces. */
+.xde-glass-menu { border-radius: 14px !important; }
 .xde-toolbar-popover { border-radius: 15px !important; }
 .macos-apps-card { border-radius: 25px !important; }
-.xde-cc-media-card { border-radius: 32px !important; }
+.xde-cc-media-card { border-radius: 34px !important; }
 .xde-cc-slider-card { border-radius: 32px !important; }
 .xde-cc-edit-drawer, .xde-widget-card, .xde-calendar-week,
 .xde-nc-root .message.xde-notice, .xde-nc-root .xde-nc-empty-card.xde-glass-surface,
@@ -260,11 +263,21 @@ stage { font-family: $font; font-size: ${body}px; }
 .xde-native-banner, .xde-native-banner.xde-glass-surface .message {
     border-radius: 20px !important;
 }
-.xde-nc-root { spacing: 7px; }
-.xde-nc-header { padding: 2px 4px; }
+/* Transparent shadow gutter around NC scroll clip (44px X, 22px top, 52px bottom >= spad 51px)
+ * prevents St.ScrollView's ClutterClipNode from slicing card erfc Gaussian shadows.
+ * Note: St CSS margins must stay non-negative; footer visual offset uses Clutter translation_y. */
+.xde-nc-root { spacing: 0px; }
+.xde-nc-header { padding: 2px 48px 0px; }
 .xde-nc-title { font-size: 18px; font-weight: 600; }
-.xde-nc-list { padding: 0; spacing: 7px; }
-.xde-nc-footer { spacing: 7px; padding: 5px 0; }
+.xde-nc-scroll {
+    margin: 0px;
+    -st-vfade-offset: 0px;
+}
+.xde-nc-scroll.xde-nc-scroll-overflow {
+    -st-vfade-offset: 20px;
+}
+.xde-nc-list { padding: 22px 44px 52px 44px; spacing: 8px; }
+.xde-nc-footer { spacing: 7px; padding: 0px 44px 6px; }
 .xde-nc-clear-pill { padding: 0; width: 23px; height: 23px; border-radius: 99px; }
 .xde-nc-edit-pill { padding: 4px 13px; font-size: 12px; }
 .xde-nc-root .message.xde-notice { padding: 11px 12px !important; }
@@ -298,8 +311,13 @@ stage { font-family: $font; font-size: ${body}px; }
 .xde-cc-content .xde-cc-pill-title, .xde-cc-content .xde-cc-media-title,
 .xde-cc-content .xde-cc-slider-title { font-size: 12px; font-weight: 600; }
 .xde-cc-content .xde-cc-pill-sub { font-size: 11px; }
-.xde-cc-media-card { padding: 12px 14px; spacing: 3px; }
-.xde-cc-media-controls { margin-top: 1px; spacing: 7px; }
+.xde-cc-media-card { padding: 13px 14px; spacing: 4px; }
+.xde-cc-media-controls { margin-top: 2px; spacing: 11px; }
+.xde-cc-content .xde-cc-pill-title, .xde-cc-content .xde-cc-media-title,
+.xde-cc-content .xde-cc-slider-title, .xde-cc-content .xde-cc-pill-sub,
+.xde-cc-edit-pill {
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.48);
+}
 .xde-cc-slider-card { padding: 11px 16px 6px; spacing: 1px; }
 .xde-cc-slider-card .xde-cc-slider-track { background-color: transparent; }
 .xde-cc-slider-card .xde-cc-slider-rail { box-shadow: none; }

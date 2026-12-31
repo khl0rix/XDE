@@ -715,7 +715,7 @@ export class TopBarManager {
         const spotlightIcon = new St.Icon({
             icon_name: 'edit-find-symbolic',
             style_class: 'system-status-icon',
-            icon_size: 16,
+            icon_size: 15,
             x_align: Clutter.ActorAlign.CENTER,
             y_align: Clutter.ActorAlign.CENTER,
         });
@@ -958,9 +958,10 @@ export class TopBarManager {
                 this.add_style_class_name?.('xde-glass-boxpointer');
                 binTarget.add_style_class_name?.('xde-glass-surface');
                 innerChild?.add_style_class_name?.('xde-glass-surface');
+                const isCandidate = Boolean(this.has_style_class_name?.('candidate-popup-boxpointer'));
                 fx = glass.attach(binTarget, {
                     tier: MaterialTier.FrostedLiquidGlass,
-                    cornerRadius: 13,
+                    cornerRadius: isCandidate ? 16 : 13,
                     interactivePointer: false,
                 });
             }

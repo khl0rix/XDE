@@ -95,32 +95,32 @@ pub struct GlassMaterialConfig {
 impl GlassMaterialConfig {
     pub const fn preset(tier: MaterialTier) -> Self {
         match tier {
-            // Tier 0: Dock & circular crystal toggle buttons — clear carved-center + steep curved edge
-            // with jewel-like 7-tap spectral dispersion and crisp diagonal/vertical catchlights.
+            // Tier 0: Dock & circular crystal toggle buttons — 3D water-droplet convex lens
+            // sampling silky ~5pt mid-blur mip (zero sharp_tex text ghosts) with Yadokari optics.
             MaterialTier::CrystalClearLens => Self {
-                blur_radius: 2.2,
-                saturation_mul: 1.24,
+                blur_radius: 5.5,
+                saturation_mul: 1.26,
                 contrast: 0.96,
                 contrast_center: 0.50,
-                brightness_shift: 0.020,
+                brightness_shift: 0.016,
                 frost_shoulder: 0.0,
                 grain_amount: 0.0,
                 adaptive_frost: 0.0,
-                carve_depth: 0.72,
+                carve_depth: 0.56,
 
-                strength: 1.00,
+                strength: 0.92,
                 refraction_style: 0.90,
-                edge_size: 20.0,
+                edge_size: 17.0,
                 rim_width: 2.20,
-                reach: 44.0,
+                reach: 30.0,
                 falloff: 1.60,
-                rgb_fringing: 0.078,
-                backdrop_zoom: 1.03,
+                rgb_fringing: 0.016,
+                backdrop_zoom: 1.015,
                 ior: 1.50,
-                caustic_strength: 0.22,
+                caustic_strength: 0.16,
 
-                gloss: 0.78,
-                specular_strength: 0.86,
+                gloss: 0.82,
+                specular_strength: 0.90,
                 fresnel_angle: FRESNEL_TOP_BOTTOM_RAD,
                 fresnel_width: 0.78,
                 fresnel_two_sided: 1.0,
@@ -133,48 +133,48 @@ impl GlassMaterialConfig {
                 tint_b: 0.16,
                 tint_a: 1.0,
 
-                bevel_power: 2.60,
-                outer_lip: 2.4,
-                wide_bleed: 0.28,
-                wide_dark_glow: 0.55,
-                rim_ease: 0.52,
-                rim_glow_len: 2.3,
-                tint_max: 0.28,
-                shadow_alpha: 0.26,
+                bevel_power: 2.40,
+                outer_lip: 0.0,
+                wide_bleed: 0.34,
+                wide_dark_glow: 0.62,
+                rim_ease: 0.48,
+                rim_glow_len: 2.6,
+                tint_max: 0.16,
+                shadow_alpha: 0.24,
                 shadow_blur: 14.0,
                 shadow_y: 5.0,
             },
 
             // Tier 1: Control Center capsules/sliders/Now Playing, Spotlight pill, Dock tooltip.
-            // Authentic macOS frosted interior with vivid curved-bevel liquid refraction around corners.
+            // Authentic macOS 27 luminous white-bg frosted clarity + broad smooth corner refraction.
             MaterialTier::CapsuleLiquidGlass => Self {
-                blur_radius: 9.0,
+                blur_radius: 13.5,
                 saturation_mul: 1.24,
-                contrast: 0.85,
+                contrast: 0.95,
                 contrast_center: 0.50,
-                brightness_shift: 0.022,
-                frost_shoulder: 0.07,
-                grain_amount: 0.003,
+                brightness_shift: 0.018,
+                frost_shoulder: 0.0,
+                grain_amount: 0.0025,
                 adaptive_frost: 0.0,
                 carve_depth: 0.45,
 
-                strength: 0.96,
+                strength: 0.88,
                 refraction_style: 0.90,
-                edge_size: 16.5,
+                edge_size: 17.5,
                 rim_width: 2.00,
-                reach: 42.0,
+                reach: 28.0,
                 falloff: 1.55,
-                rgb_fringing: 0.048,
-                backdrop_zoom: 1.01,
+                rgb_fringing: 0.012,
+                backdrop_zoom: 1.005,
                 ior: 1.50,
-                caustic_strength: 0.15,
+                caustic_strength: 0.11,
 
-                gloss: 0.78,
-                specular_strength: 0.86,
+                gloss: 0.80,
+                specular_strength: 0.88,
                 fresnel_angle: FRESNEL_TOP_BOTTOM_RAD,
                 fresnel_width: 0.82,
                 fresnel_two_sided: 1.0,
-                edge_shadow: 0.32,
+                edge_shadow: 0.30,
                 edge_glow: 0.22,
                 shadow: 0.0,
                 tint: 0.0,
@@ -183,47 +183,47 @@ impl GlassMaterialConfig {
                 tint_b: 0.16,
                 tint_a: 1.0,
 
-                bevel_power: 2.55,
-                outer_lip: 1.8,
-                wide_bleed: 0.34,
-                wide_dark_glow: 0.65,
-                rim_ease: 0.50,
-                rim_glow_len: 2.3,
-                tint_max: 0.44,
-                shadow_alpha: 0.25,
+                bevel_power: 2.25,
+                outer_lip: 0.0,
+                wide_bleed: 0.38,
+                wide_dark_glow: 0.68,
+                rim_ease: 0.48,
+                rim_glow_len: 2.5,
+                tint_max: 0.24,
+                shadow_alpha: 0.24,
                 shadow_blur: 12.0,
                 shadow_y: 4.5,
             },
 
             // Tier 2: Frosted Liquid Glass (IBus IME, Panel menus, Context menus, Wi-Fi/Battery popovers, Notifications)
             MaterialTier::FrostedLiquidGlass => Self {
-                blur_radius: 17.0,
+                blur_radius: 18.5,
                 saturation_mul: 1.22,
-                contrast: 0.76,
+                contrast: 0.84,
                 contrast_center: 0.50,
-                brightness_shift: 0.028,
-                frost_shoulder: 0.13,
-                grain_amount: 0.004,
+                brightness_shift: 0.016,
+                frost_shoulder: 0.08,
+                grain_amount: 0.0035,
                 adaptive_frost: 0.0,
                 carve_depth: 0.22,
 
-                strength: 0.84,
+                strength: 0.80,
                 refraction_style: 0.86,
                 edge_size: 14.5,
                 rim_width: 1.80,
-                reach: 26.0,
+                reach: 20.0,
                 falloff: 1.55,
-                rgb_fringing: 0.028,
+                rgb_fringing: 0.008,
                 backdrop_zoom: 1.0,
                 ior: 1.49,
-                caustic_strength: 0.10,
+                caustic_strength: 0.07,
 
-                gloss: 0.76,
-                specular_strength: 0.82,
+                gloss: 0.78,
+                specular_strength: 0.84,
                 fresnel_angle: FRESNEL_TOP_BOTTOM_RAD,
                 fresnel_width: 0.78,
                 fresnel_two_sided: 1.0,
-                edge_shadow: 0.34,
+                edge_shadow: 0.32,
                 edge_glow: 0.18,
                 shadow: 0.0,
                 tint: 0.0,
@@ -232,43 +232,43 @@ impl GlassMaterialConfig {
                 tint_b: 0.16,
                 tint_a: 1.0,
 
-                bevel_power: 2.40,
-                outer_lip: 1.2,
-                wide_bleed: 0.28,
-                wide_dark_glow: 0.42,
-                rim_ease: 0.52,
-                rim_glow_len: 2.1,
+                bevel_power: 2.25,
+                outer_lip: 0.0,
+                wide_bleed: 0.30,
+                wide_dark_glow: 0.48,
+                rim_ease: 0.50,
+                rim_glow_len: 2.2,
                 tint_max: 0.50,
                 shadow_alpha: 0.28,
                 shadow_blur: 16.0,
                 shadow_y: 6.0,
             },
 
-            // Tier 3: Applications Dock popup, App Folders, Lockscreen (Launcher keeps its own `_shadow`)
+            // Tier 3: Applications Dock popup, App Folders, Lockscreen (rich dark atmospheric readability over white)
             MaterialTier::DeepAtmosphericGlass => Self {
                 blur_radius: 26.0,
-                saturation_mul: 1.18,
-                contrast: 0.74,
+                saturation_mul: 1.20,
+                contrast: 0.80,
                 contrast_center: 0.50,
-                brightness_shift: 0.028,
-                frost_shoulder: 0.15,
+                brightness_shift: 0.016,
+                frost_shoulder: 0.10,
                 grain_amount: 0.004,
                 adaptive_frost: 0.0,
                 carve_depth: 0.15,
 
-                strength: 0.72,
+                strength: 0.70,
                 refraction_style: 0.86,
-                edge_size: 16.0,
+                edge_size: 15.0,
                 rim_width: 1.60,
-                reach: 22.0,
+                reach: 16.0,
                 falloff: 1.55,
-                rgb_fringing: 0.020,
+                rgb_fringing: 0.004,
                 backdrop_zoom: 1.0,
                 ior: 1.48,
-                caustic_strength: 0.06,
+                caustic_strength: 0.05,
 
                 gloss: 0.74,
-                specular_strength: 0.78,
+                specular_strength: 0.82,
                 fresnel_angle: FRESNEL_TOP_BOTTOM_RAD,
                 fresnel_width: 0.74,
                 fresnel_two_sided: 1.0,
@@ -281,13 +281,13 @@ impl GlassMaterialConfig {
                 tint_b: 0.16,
                 tint_a: 1.0,
 
-                bevel_power: 2.45,
-                outer_lip: 0.8,
+                bevel_power: 2.25,
+                outer_lip: 0.0,
                 wide_bleed: 0.24,
-                wide_dark_glow: 0.32,
-                rim_ease: 0.54,
+                wide_dark_glow: 0.34,
+                rim_ease: 0.52,
                 rim_glow_len: 1.9,
-                tint_max: 0.54,
+                tint_max: 0.68,
                 shadow_alpha: 0.0,
                 shadow_blur: 16.0,
                 shadow_y: 6.0,
@@ -354,14 +354,21 @@ impl GlassMaterialConfig {
             MaterialTier::DeepAtmosphericGlass => 0.90,
             MaterialTier::AdaptiveWindowGlass => 0.0,
         };
-        // Smooth readability tint floor on dark backdrops + ceiling on pure white backdrops.
+        // Tier-calibrated readability tint floor on dark backdrops + luminous-vs-smoke white ceiling.
         let base_tint = match clarity {
             GlassClarityMode::UltraClear => 0.0,
             GlassClarityMode::BalancedClear => 0.22,
             GlassClarityMode::Frosted => 0.38,
         };
-        let is_crystal = tier == MaterialTier::CrystalClearLens;
-        m.tint = if is_crystal { base_tint * 0.5 } else { base_tint };
+        m.tint = match tier {
+            MaterialTier::CrystalClearLens => base_tint * 0.5,
+            MaterialTier::DeepAtmosphericGlass => match clarity {
+                GlassClarityMode::UltraClear => 0.18,
+                GlassClarityMode::BalancedClear => 0.28,
+                GlassClarityMode::Frosted => 0.44,
+            },
+            _ => base_tint,
+        };
         m.tint_r = 0.13;
         m.tint_g = 0.14;
         m.tint_b = 0.16;
@@ -369,29 +376,36 @@ impl GlassMaterialConfig {
 
         match clarity {
             GlassClarityMode::UltraClear => {
-                // Keep frosted menus, popovers, notifications & Launcher genuinely frosted even
-                // in Clear mode (macOS 27 parity), while crystal lenses stay airy & optical.
+                // Keep silky frosted depth on CC, menus, popovers, notifications & Launcher even
+                // in Clear mode (macOS 27 parity), while keeping CC/Dock bright & luminous over white.
                 let clear_blur_mult = match tier {
-                    MaterialTier::CrystalClearLens => 0.45,
-                    MaterialTier::CapsuleLiquidGlass => 0.62,
-                    MaterialTier::FrostedLiquidGlass => 0.72,
-                    MaterialTier::DeepAtmosphericGlass => 0.78,
-                    MaterialTier::AdaptiveWindowGlass => 0.65,
+                    MaterialTier::CrystalClearLens => 0.70,
+                    MaterialTier::CapsuleLiquidGlass => 0.80,
+                    MaterialTier::FrostedLiquidGlass => 0.80,
+                    MaterialTier::DeepAtmosphericGlass => 0.84,
+                    MaterialTier::AdaptiveWindowGlass => 0.68,
+                };
+                let clear_max_mult = match tier {
+                    MaterialTier::CrystalClearLens => 0.44,
+                    MaterialTier::CapsuleLiquidGlass => 0.40,
+                    MaterialTier::FrostedLiquidGlass => 0.74,
+                    MaterialTier::DeepAtmosphericGlass => 0.91,
+                    MaterialTier::AdaptiveWindowGlass => 0.60,
                 };
                 m.blur_radius = (m.blur_radius * clear_blur_mult).max(1.2);
-                m.frost_shoulder *= 0.55;
-                m.strength *= 1.16;
-                m.rgb_fringing *= 1.28;
+                m.frost_shoulder *= 0.60;
+                m.strength *= 1.12;
+                m.rgb_fringing *= 1.18;
                 m.specular_strength = (m.specular_strength * 1.04).min(0.92);
-                m.tint_max = (m.tint_max * 0.60).max(m.tint);
+                m.tint_max = (m.tint_max * clear_max_mult).max(m.tint);
             }
             GlassClarityMode::BalancedClear => {}
             GlassClarityMode::Frosted => {
                 m.blur_radius = (m.blur_radius * 1.65).min(64.0);
                 m.frost_shoulder = (m.frost_shoulder + 0.10).min(0.28);
-                m.strength *= 0.65;
-                m.rgb_fringing *= 0.65;
-                m.tint_max = (m.tint_max + 0.22).min(0.76);
+                m.strength *= 0.68;
+                m.rgb_fringing *= 0.68;
+                m.tint_max = (m.tint_max + 0.22).min(0.78);
             }
         }
         m
@@ -432,10 +446,14 @@ mod tests {
                     GlassClarityMode::BalancedClear => 0.22,
                     GlassClarityMode::Frosted => 0.38,
                 };
-                let expected_tint = if tier == MaterialTier::CrystalClearLens {
-                    base_tint * 0.5
-                } else {
-                    base_tint
+                let expected_tint = match tier {
+                    MaterialTier::CrystalClearLens => base_tint * 0.5,
+                    MaterialTier::DeepAtmosphericGlass => match clarity {
+                        GlassClarityMode::UltraClear => 0.18,
+                        GlassClarityMode::BalancedClear => 0.28,
+                        GlassClarityMode::Frosted => 0.44,
+                    },
+                    _ => base_tint,
                 };
                 assert!(
                     (m.tint - expected_tint).abs() < 1e-6,
@@ -465,9 +483,15 @@ mod tests {
         assert!(ultra.blur_radius < balanced.blur_radius && balanced.blur_radius < frosted.blur_radius);
         assert!(ultra.strength > balanced.strength && balanced.strength > frosted.strength);
         assert!(ultra.rgb_fringing > balanced.rgb_fringing && balanced.rgb_fringing > frosted.rgb_fringing);
-        assert!(ultra.tint.abs() < 1e-6, "UltraClear dark floor stays tint-free");
+        assert!(ultra.tint.abs() < 1e-6, "UltraClear capsule dark floor stays tint-free");
+        assert!(ultra.tint_max <= 0.12, "UltraClear capsule stays luminous over white");
         assert!(balanced.tint > 0.0 && frosted.tint > balanced.tint);
         assert!(frosted.tint_max > balanced.tint_max && balanced.tint_max > ultra.tint_max);
+        let launcher_clear = GlassMaterialConfig::preset_with_clarity(
+            MaterialTier::DeepAtmosphericGlass,
+            GlassClarityMode::UltraClear,
+        );
+        assert!(launcher_clear.tint >= 0.18 && launcher_clear.tint_max >= 0.60);
         let dock_balanced = GlassMaterialConfig::preset_with_clarity(
             MaterialTier::CrystalClearLens,
             GlassClarityMode::BalancedClear,

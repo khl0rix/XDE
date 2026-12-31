@@ -83,8 +83,9 @@ fn continuous_inner_sdf(pos: vec2<f32>, b_min: vec2<f32>, b_max: vec2<f32>, radi
         let p_norm = pow(pow(m.x, exp_n) + pow(m.y, exp_n), 1.0 / exp_n);
         let gx = pow(m.x / p_norm, exp_n - 1.0);
         let gy = pow(m.y / p_norm, exp_n - 1.0);
-        let grad_len = max(length(vec2<f32>(gx, gy)), 0.5);
-        return (p_norm - r) / grad_len;
+        let grad_len = length(vec2<f32>(gx, gy));
+        let denom = mix(1.0, grad_len, smoothstep(0.0, 0.45, p_norm / max(r, 1.0e-4)));
+        return (p_norm - r) / max(denom, 0.1);
     }
     return (m.x + m.y) + min(max(p.x, p.y), 0.0) - r;
 }
@@ -103,7 +104,7 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
     let d_inner = continuous_inner_sdf(p, in_min, in_max, u.inner_radius, u.exponent);
 
     // Strictly hollow interior cutout matching Apple continuous squircle (zero bleed inside glass!)
-    let outside_mask = smoothstep(-px_w * 0.35, px_w * 0.65, d_inner);
+    let outside_mask = smoothstep(-px_w * 0.45, px_w * 0.55, d_inner);
     if (outside_mask <= 0.0001) {
         return vec4<f32>(0.0);
     }
@@ -118,16 +119,23 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
         in_min + vec2<f32>(0.0, 1.0),
         in_max + vec2<f32>(0.0, 1.0),
         p,
-        2.4,
-        u.inner_radius,
+        2.2,
+        u.inner_radius * 1.06,
     ) * 0.14;
 
     // Smooth outer safety feather over outermost 8px of the shadow quad so blur never hard-clips
     let edge_dist = min(min(p.x, u.quad_w - p.x), min(p.y, u.quad_h - p.y));
     let outer_feather = smoothstep(0.0, 8.0, edge_dist);
 
-    let alpha = clamp((main_shadow + contact_shadow * (1.0 - main_shadow)) * u.shadow_opacity, 0.0, 1.0)
-              * outside_mask * outer_feather;
+    // Clean 1-physical-px exterior dark framing line strictly outside the continuous contour
+    // (Yadokari `overWindow` & macOS 27 Finder parity: crisp separation on both dark & white surfaces).
+    let line_w = max(px_w, 0.5);
+    let hair_cov = (1.0 - smoothstep(0.0, line_w * 1.15, d_inner)) * outside_mask;
+    let hair_alpha = hair_cov * clamp(0.18 + u.shadow_opacity * 0.92, 0.18, 0.44) * outer_feather;
+
+    let sh_alpha = clamp((main_shadow + contact_shadow * (1.0 - main_shadow)) * u.shadow_opacity, 0.0, 1.0)
+                 * outside_mask * outer_feather;
+    let alpha = 1.0 - (1.0 - sh_alpha) * (1.0 - hair_alpha);
 
     return vec4<f32>(0.0, 0.0, 0.0, alpha);
 }

@@ -214,8 +214,9 @@ fn sd_squircle(px: vec2<f32>, half_size: vec2<f32>, radius: f32) -> f32 {
         let p_norm = pow(pow(m.x, n) + pow(m.y, n), 1.0 / n);
         let gx = pow(m.x / p_norm, n - 1.0);
         let gy = pow(m.y / p_norm, n - 1.0);
-        let grad_len = max(length(vec2<f32>(gx, gy)), 0.5);
-        return (p_norm - r) / grad_len;
+        let grad_len = length(vec2<f32>(gx, gy));
+        let denom = mix(1.0, grad_len, smoothstep(0.0, 0.45, p_norm / max(r, 1.0e-4)));
+        return (p_norm - r) / max(denom, 0.1);
     }
     return (m.x + m.y) + min(max(q.x, q.y), 0.0) - r;
 }
@@ -243,8 +244,8 @@ fn estimate_analytic_edge(px: vec2<f32>, half_size: vec2<f32>, radius: f32) -> E
         let ad = abs(normal_delta);
         if (n > 2.05 && ad.x > 0.001 && ad.y > 0.001) {
             let grad = sign(normal_delta) * vec2<f32>(pow(ad.x, n - 1.0), pow(ad.y, n - 1.0));
-            let gl = length(grad);
-            dir = select(normal_delta / normal_len, grad / gl, gl > 0.0001);
+            let grad_len = length(grad);
+            dir = select(normal_delta / normal_len, grad / grad_len, grad_len > 0.0001);
         } else {
             dir = normal_delta / normal_len;
         }
@@ -259,8 +260,8 @@ fn estimate_analytic_edge(px: vec2<f32>, half_size: vec2<f32>, radius: f32) -> E
         dir = vec2<f32>(dx, dy);
     }
 
-    // Crisp 1-physical-pixel analytical antialiasing across 1x/1.5x/2x/3x displays.
-    let aa = 1.05;
+    // Smooth analytical antialiasing (~1.15 physical px, zero stairstepping across 1x/1.5x/2x/3x).
+    let aa = 1.15;
     let alpha = 1.0 - smoothstep(-aa * 0.5, aa * 0.5, signed_dist);
 
     var info: EdgeInfo;
@@ -269,6 +270,38 @@ fn estimate_analytic_edge(px: vec2<f32>, half_size: vec2<f32>, radius: f32) -> E
     info.alpha = alpha;
     info.dir = dir;
     return info;
+}
+
+// Yadokari strictly-exterior 1-physical-px hairline (dist > 0, composited strictly in `1 - cov`).
+// Never paints inside the glass contour so interior specular highlights remain 100% pure & anti-aliased.
+fn eval_exterior_hair(
+    signed_dist: f32,
+    dir: vec2<f32>,
+    glass_px: vec2<f32>,
+    half_size: vec2<f32>,
+    round_r: f32,
+    scale: f32,
+    behind: f32,
+    is_even: f32,
+    outline: f32,
+) -> f32 {
+    if (outline <= 0.001) {
+        return 0.0;
+    }
+    let line_w = max(1.0, 0.5 * scale);
+    let band = clamp(signed_dist + 0.5, 0.0, 1.0) * clamp(line_w + 0.5 - signed_dist, 0.0, 1.0);
+    if (band <= 0.0001) {
+        return 0.0;
+    }
+    let p_y = abs(glass_px.y - half_size.y);
+    let straight = half_size.y - 0.78 * round_r;
+    let side_pos = select(1.0, clamp(p_y / straight, 0.0, 1.0), straight > 1.0);
+    // Dome/lens surfaces (even=0): zero dark ring on bright 12:00/6:00 specular arcs,
+    // delicate adaptive framing on unlit 3:00/9:00 flanks (0.56x on bright white, 1.23x on dark).
+    let sides = (1.23 - 0.67 * behind) * pow(abs(dir.x), 1.4) * mix(1.0, 0.45, side_pos);
+    // Frosted panels (even=1): uniform 360-deg precision 1px exterior framing, softened on white.
+    let even_w = mix(1.0, 0.52, smoothstep(0.45, 0.92, behind));
+    return clamp(outline * mix(sides, even_w, is_even) * (0.5 * scale / line_w) * band, 0.0, 0.72);
 }
 
 // Smooth C1-continuous outward normal matching rounded-box geometry even when bevel > corner radius.
@@ -481,15 +514,30 @@ fn fs_main(@location(0) actor_uv: vec2<f32>) -> @location(0) vec4<f32> {
     let scale = max(u.scale_factor, 1.0);
     let edge = estimate_analytic_edge(glass_px, half_size, round_r);
 
-    // Exterior analytic Gaussian drop shadow (zero backdrop texture reads when outside glass!)
-    let allow_shadow = !use_clip && u.shadow_alpha > 0.001 && (u.corners_top >= 0.5 || u.corners_bottom >= 0.5);
+    let rounded_shell = !use_clip && (u.corners_top >= 0.5 || u.corners_bottom >= 0.5);
+    let allow_shadow = rounded_shell && u.shadow_alpha > 0.001;
+    let is_frosted_panel = 1.0 - smoothstep(0.22, 0.36, u.carve_depth);
+    let is_even = select(is_frosted_panel, 0.0, u.dock_lens > 0.5);
+    let hair_outline = select(u.edge_shadow, max(u.edge_shadow, 0.34), u.dock_lens > 0.5);
+    let line_w = max(1.0, 0.5 * scale);
+
+    // Strictly exterior zone (cov <= 0.001): composite exterior 1-physical-px hairline + Gaussian drop shadow
+    // (0 extra backdrop reads outside the tiny 1.5px hair band!).
     if (edge.alpha <= 0.001) {
-        if (allow_shadow) {
-            let sh = eval_exterior_shadow(glass_px, half_size, round_r, scale);
-            let sh_a = sh * u.opacity_factor;
-            if (sh_a > 0.0005) {
-                return vec4<f32>(0.0, 0.0, 0.0, sh_a);
-            }
+        var hair: f32 = 0.0;
+        if (rounded_shell && hair_outline > 0.001 && edge.signed_dist < line_w + 0.6) {
+            let bg_s = sample_glass_backdrop_mix(actor_uv, 0.0);
+            let behind_ext = luma709(bg_s.rgb);
+            hair = eval_exterior_hair(
+                edge.signed_dist, edge.dir, glass_px, half_size, round_r,
+                scale, behind_ext, is_even, hair_outline,
+            );
+        }
+        let sh = select(0.0, eval_exterior_shadow(glass_px, half_size, round_r, scale), allow_shadow);
+        let outside = 1.0 - (1.0 - hair) * (1.0 - sh);
+        let out_a = outside * u.opacity_factor;
+        if (out_a > 0.0005) {
+            return vec4<f32>(0.0, 0.0, 0.0, out_a);
         }
         return vec4<f32>(0.0);
     }
@@ -560,11 +608,11 @@ fn fs_main(@location(0) actor_uv: vec2<f32>) -> @location(0) vec4<f32> {
         bevel_dir = rad_dir;
 
         // Carved center gently diverges interior rays (0 at center and 0 at perimeter)
-        let carve_mag = clamp(u.carve_depth, 0.0, 0.85) * radial * (1.0 - r2) * (r_cap * 0.24) * u.strength;
+        let carve_mag = clamp(u.carve_depth, 0.0, 0.85) * radial * (1.0 - r2) * (r_cap * 0.15) * u.strength;
 
-        // Steep curved bevel pulls background dramatically around the circular rim
+        // Curved bevel smoothly bends background around the circular rim without hard pinching
         let t_edge = clamp(1.0 - dist_from_side / max(bevel_band, 1.0), 0.0, 1.0);
-        let reach_max = min(u.reach, r_cap * 1.18);
+        let reach_max = min(u.reach, r_cap * 0.86);
         let reach_px = reach_max * pow(t_edge, bevel_pow) * u.strength;
 
         // Narrow rolled outer lip catches outside perimeter color seamlessly
@@ -621,21 +669,12 @@ fn fs_main(@location(0) actor_uv: vec2<f32>) -> @location(0) vec4<f32> {
         disp_px *= clamped_len / max(disp_len, 0.001);
     }
 
-    // Tier-aware bevel clarity: keep frosted menus/launcher/cards genuinely frosted inside,
-    // while letting the outer curved bevel refract crisp bent highlights around corners.
-    let tier_rim_cap = mix(0.34, 0.68, smoothstep(0.18, 0.46, u.carve_depth));
-    let rim_focus = select(
-        select(
-            smoothstep(0.16, 0.92, grazing) * tier_rim_cap,
-            0.40 + 0.56 * smoothstep(0.06, 0.78, grazing),
-            u.dock_lens > 0.5,
-        ),
-        0.18 + 0.76 * smoothstep(0.10, 0.82, grazing),
-        round_button,
-    );
-    let local_blur = eff_blur * (1.0 - rim_focus);
+    // Authentic macOS 27 optical pipeline: always refract the smoothly blurred backdrop (`eff_blur`)
+    // rather than mixing raw unblurred `sharp_tex` back over `blur_tex` inside the bevel (which
+    // creates double-exposure sharp text ghosts and stepped chromatic bands along high-contrast edges).
+    let local_blur = eff_blur;
 
-    // 7-tap continuous spectral dispersion along refracting edges
+    // 7-tap continuous spectral dispersion along refracting edges (purely on blurred backdrop)
     let dispersion = clamp(u.rgb_fringing, 0.0, 0.25) * (0.25 + 0.75 * smoothstep(0.04, 0.65, grazing));
     let source_color = sample_glass_backdrop_mix(actor_uv, 0.0);
     let bg_color = sample_spectral_7tap(actor_uv, disp_px, dispersion, local_blur, scale);
@@ -648,104 +687,111 @@ fn fs_main(@location(0) actor_uv: vec2<f32>) -> @location(0) vec4<f32> {
     let behind = luma709(source_color.rgb);
 
     if (carved_lens && u.caustic_strength > 0.001) {
-        let c_band = (dist_from_side - 0.055 * shortest_side) / max(scale, 0.036 * shortest_side);
-        let c_light = exp(-c_band * c_band) * smoothstep(-0.25, 1.0, bevel_dir.y);
-        let c_gain = u.caustic_strength * c_light * (0.20 + 0.80 * face);
+        // Broad luminous lower-dome caustic belly matching real macOS 27 3D water-droplet glass
+        let c_off = select(0.065, 0.14, round_button);
+        let c_wid = select(0.042, 0.088, round_button);
+        let c_band = (dist_from_side - c_off * shortest_side) / max(scale, c_wid * shortest_side);
+        let c_light = exp(-c_band * c_band) * smoothstep(-0.20, 1.0, bevel_dir.y);
+        let c_gain = u.caustic_strength * c_light * (0.24 + 0.76 * face);
         out_rgb += (vec3<f32>(1.0) - out_rgb) * c_gain;
     }
 
     if (round_button) {
-        // Subtle dark internal refraction ring right inside the bright outer lip (thick circular bevel)
-        let depth_n = d_log / 2.4;
+        // Smooth 3D convex bevel valley right inside the bright outer rim (matches macOS 27 194->156->44->72->37 profile)
+        let depth_n = d_log / 4.2;
         let ring_trough = depth_n * exp(1.0 - depth_n);
-        let side_w = 0.62 + 0.38 * abs(dir.x);
-        out_rgb *= 1.0 - ring_trough * 0.19 * side_w;
+        let side_w = 0.45 + 0.55 * abs(dir.x);
+        out_rgb *= 1.0 - ring_trough * 0.13 * side_w;
     } else if (u.dock_lens > 0.5) {
         // Subtle rolled sidewall attenuation at Dock ends
         let side = smoothstep(0.08, 0.94, abs(dir.x));
         let wall = d_log / 2.25;
         let trough = wall * wall * exp(2.0 - 2.0 * wall);
-        out_rgb *= 1.0 - (0.12 * side * trough);
+        out_rgb *= 1.0 - (0.10 * side * trough);
     }
 
-    // Authentic macOS 27 physical-pixel-anchored dual-layer crystal rim (fitted to 2x Retina captures):
-    //  1) Inset razor-thin specular highlight (~1.5-2.0 physical px at 2x) driven by smooth vertical
-    //     `dir.y^2` + gated corner catchlights, tapering cleanly to near-zero on straight vertical sides.
-    //  2) Outermost ~1 physical px hairline: crisp ~28-34% dark on dark/midtone, softening to a
-    //     delicate ~10-14% silver-grey hairline over bright white backgrounds (never heavy black ink).
-    let px_unit = mix(1.0, scale, 0.25);
-    let d_edge = dist_from_side / px_unit;
-
+    // Yadokari + macOS 27 spatially-separated interior specular rim:
+    //  - Pure luminous `inLine` (d_log in [0..1pt]) starting cleanly right at the outermost glass pixel `d=0`
+    //    with ZERO interior dark band (eliminating dark pixel ringing & 2D sticker outline!), seamlessly
+    //    handing off to exponential inner bevel `glow` (`0.152 * exp(-d / rim_glow_len)`).
+    //  - 50% refracted backdrop-hue tinting (`mix(1.0, hue, 0.50)`) + Yadokari `sidePos` flank fade.
+    //  - Strictly-exterior 1-physical-px `hair` lives ONLY in `(1 - cov)` outside the contour below.
     if (u.specular_strength > 0.001) {
         let ny2 = dir.y * dir.y;
+        let nx2 = dir.x * dir.x;
+        let p_y = abs(glass_px.y - half_size.y);
+        let straight = half_size.y - 0.78 * round_r;
+        let side_pos = select(1.0, clamp(p_y / straight, 0.0, 1.0), straight > 1.0);
+
+        let diag_tl = pow(max(dot(dir, vec2<f32>(-0.7071, -0.7071)), 0.0), 4.4);
+        let diag_br = pow(max(dot(dir, vec2<f32>(0.7071, 0.7071)), 0.0), 4.8) * 0.86;
+        let diag_peak = max(diag_tl, diag_br);
+
         var facing: f32 = 0.0;
-        var glow_dir: f32 = ny2;
+        var lobe: f32 = 0.0;
         if (round_button) {
-            let diag_tl = pow(max(dot(dir, vec2<f32>(-0.62, -0.78)), 0.0), 4.2);
-            let diag_br = pow(max(dot(dir, vec2<f32>(0.62, 0.78)), 0.0), 4.4) * 0.88;
-            let vert = pow(abs(dir.y), 2.4) * 0.68;
-            facing = clamp(0.03 + max(vert, max(diag_tl, diag_br) * 1.05), 0.0, 1.12);
-            glow_dir = max(ny2, max(diag_tl, diag_br));
+            // Circular crystal dome: bright 10:30 TL & 4:30 BR specular arcs + overhead/bottom lobes,
+            // gracefully fading to ~0.07 along 3:00/9:00 flanks (where exterior `hair` softly frames the edge).
+            let arc_tl = pow(max(dot(dir, vec2<f32>(-0.55, -0.835)), 0.0), 3.6);
+            let arc_br = pow(max(dot(dir, vec2<f32>(0.55, 0.835)), 0.0), 4.0) * 0.78;
+            let vert = pow(abs(dir.y), 2.4) * 0.44;
+            let peak = max(vert, max(arc_tl * 0.96, arc_br));
+            facing = clamp(0.07 + peak, 0.0, 1.06);
+            lobe = clamp(max(vert, max(arc_tl, arc_br)), 0.0, 1.0);
+        } else if (u.dock_lens > 0.5) {
+            let ambient = 0.14 * mix(1.0, pow(side_pos, 1.5), nx2);
+            facing = clamp(ambient + 0.34 * ny2 + 0.42 * smoothstep(0.92, 1.0, abs(dir.y)) + diag_peak * 0.42, 0.0, 1.05);
+            lobe = clamp(max(ny2 * 0.82, diag_peak), 0.0, 1.0);
         } else {
-            let corner_gate = smoothstep(0.18, 0.72, abs(dir.y));
-            let diag_tl = pow(max(dot(dir, vec2<f32>(-0.62, -0.78)), 0.0), 4.5) * corner_gate;
-            let diag_br = pow(max(dot(dir, vec2<f32>(0.62, 0.78)), 0.0), 4.5) * corner_gate * 0.92;
-            // Deep atmospheric panels (Apps Launcher, carve_depth <= 0.16) keep a whisper ~0.12 side rim;
-            // cards, capsules, sliders, menus, notifications & Dock drop to ~0.02 on vertical sides.
-            let is_large_panel = 1.0 - smoothstep(0.15, 0.21, u.carve_depth);
-            let side_whisper = mix(0.02, 0.12, is_large_panel);
-            facing = clamp(side_whisper + max(ny2 * 0.94, max(diag_tl, diag_br) * 1.02), 0.0, 1.08);
-            glow_dir = max(ny2, max(diag_tl, diag_br));
+            // Capsules/cards (is_even=0): Yadokari `sidePos` fade lets straight flanks breathe softly while
+            // corners and top/bottom gleam. Frosted menus/popovers/NC (is_even=1): refined 360-deg precision rim.
+            let ambient = 0.20 * mix(1.0, pow(side_pos, 1.5), nx2);
+            let dome_face = ambient + 0.28 * ny2 + 0.36 * smoothstep(0.94, 1.0, abs(dir.y)) + diag_peak * 0.46;
+            let even_face = 0.34 + 0.38 * ny2 + diag_peak * 0.44;
+            facing = clamp(mix(dome_face, even_face, is_even), 0.0, 1.04);
+            lobe = clamp(max(ny2 * mix(0.65, 0.45, is_even), diag_peak), 0.0, 1.0);
         }
-        let top_bias = mix(0.92, 1.0, smoothstep(-0.65, 0.65, -dir.y));
 
-        // Inset razor-sharp specular core sitting immediately inside the 1px outer hairline
-        let rim_d = d_edge - 0.72;
-        let core_w = mix(0.95, 1.32, clamp(facing, 0.0, 1.0));
-        let core_cov = smoothstep(-0.34, 0.42, rim_d) * (1.0 - smoothstep(core_w * 0.46, core_w + 0.44, rim_d));
+        let in_line = 1.0 - smoothstep(0.85, 1.15, d_log);
+        let ease_line = max(0.28, 1.0 - u.rim_ease * face);
+        let line_val = mix(0.40, 0.104, clamp(d_log, 0.0, 1.0)) * in_line * ease_line;
         let glow_len = max(u.rim_glow_len, 0.6);
-        let bevel_glow = smoothstep(-0.22, 0.55, rim_d) * 0.14 * exp(-max(d_log - 0.6, 0.0) / glow_len);
-        let wall_roll = exp(-d_log / max(2.0, 0.16 * (shortest_side / scale)))
+        let glow_val = 0.152 * exp(-d_log / glow_len) * (1.0 - in_line) * max(0.18, 1.0 - 0.70 * face);
+
+        let wall_roll = exp(-d_log / max(2.2, 0.16 * (shortest_side / scale)))
             * (1.0 - smoothstep(0.25 * rim_glow_extent, rim_glow_extent, dist_from_side));
-        let soft_light = mix(0.004, 0.032, smoothstep(-0.8, 0.9, -bevel_dir.y)) * wall_roll;
+        let soft_light = mix(0.004, 0.024, smoothstep(-0.8, 0.9, -bevel_dir.y)) * wall_roll;
 
-        let rim_hue = clamp(out_rgb / max(face, 0.05), vec3<f32>(0.0), vec3<f32>(1.55));
-        let rim_light = mix(vec3<f32>(1.0), rim_hue, 0.24);
-        let ease_line = mix(0.94, max(0.42, 1.0 - 0.60 * u.rim_ease), smoothstep(0.36, 0.92, face));
-        let ease_glow = max(0.24, 1.0 - 0.62 * face);
-
-        let line_term = core_cov * (0.31 + 0.22 * u.gloss) * facing * ease_line;
-        let glow_term = bevel_glow * (0.08 + 0.92 * glow_dir) * ease_glow;
-        let spec_amt = clamp((line_term + glow_term + soft_light) * top_bias * u.specular_strength * edge_opacity, 0.0, 0.72);
+        let rim_hue = clamp(out_rgb / max(face, 0.02), vec3<f32>(0.0), vec3<f32>(1.85));
+        let rim_light = mix(vec3<f32>(1.0), rim_hue, 0.50);
+        let rim_gain = (0.76 + 0.30 * u.gloss) * u.specular_strength;
         out_rgb = clamp(
-            vec3<f32>(1.0) - (vec3<f32>(1.0) - out_rgb) * (vec3<f32>(1.0) - rim_light * spec_amt),
+            out_rgb + rim_light * (line_val * facing * rim_gain + (glow_val * lobe + soft_light) * u.specular_strength),
             vec3<f32>(0.0),
             vec3<f32>(1.0),
         );
-    }
 
-    // Physical ~1px outermost hairline: crisp dark on dark/midtone, delicate silver-grey on white
-    let bright_bg = smoothstep(0.42, 0.90, max(behind, face));
-    if (u.dock_lens > 0.5) {
-        let side = smoothstep(0.08, 0.94, abs(dir.x));
-        let outer_line = 1.0 - smoothstep(0.30, 1.22, d_edge);
-        let dk_dark = mix(0.26, 0.42, side);
-        let dk_light = mix(0.10, 0.16, side);
-        out_rgb *= 1.0 - mix(dk_dark, dk_light, bright_bg) * outer_line;
-    } else if (u.edge_shadow > 0.001) {
-        let outer_dark = 1.0 - smoothstep(0.30, 1.18, d_edge);
-        let dark_amt = mix(1.05, 0.36, bright_bg) * u.edge_shadow * outer_dark;
-        out_rgb *= 1.0 - clamp(dark_amt, 0.0, 0.45);
+        // Yadokari subtle directional rim catchlight along top-left key light axis
+        let dir_hit = dot(dir, vec2<f32>(-0.7071, -0.7071)) * in_line;
+        if (dir_hit > 0.0) {
+            let key_amt = select(0.16, 0.24, round_button) * u.specular_strength * ease_line * dir_hit;
+            out_rgb = mix(out_rgb, vec3<f32>(1.0), clamp(key_amt, 0.0, 0.32));
+        }
     }
 
     out_rgb = mix(source_color.rgb, clamp(out_rgb, vec3<f32>(0.0), vec3<f32>(1.0)), u.opacity_factor);
     out_rgb = clamp(out_rgb + vec3<f32>(ign_dither(actor_px) * (1.2 / 255.0) + _abi_keep), vec3<f32>(0.0), vec3<f32>(1.0));
 
     let final_opacity = edge_opacity * mix(source_color.a, bg_color.a, u.opacity_factor);
-    if (allow_shadow && final_opacity < 0.999) {
-        let sh = eval_exterior_shadow(glass_px, half_size, round_r, scale);
-        let sh_a = sh * (1.0 - final_opacity) * u.opacity_factor;
-        return vec4<f32>(out_rgb * final_opacity, final_opacity + sh_a);
+    if (rounded_shell && final_opacity < 0.999) {
+        let hair = eval_exterior_hair(
+            edge.signed_dist, edge.dir, glass_px, half_size, round_r,
+            scale, behind, is_even, hair_outline,
+        );
+        let sh = select(0.0, eval_exterior_shadow(glass_px, half_size, round_r, scale), allow_shadow);
+        let outside = 1.0 - (1.0 - hair) * (1.0 - sh);
+        let ext_a = (1.0 - final_opacity) * outside * u.opacity_factor;
+        return vec4<f32>(out_rgb * final_opacity, final_opacity + ext_a);
     }
     return vec4<f32>(out_rgb * final_opacity, final_opacity);
 }

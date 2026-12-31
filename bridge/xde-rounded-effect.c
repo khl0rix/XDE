@@ -2,6 +2,7 @@
 #include "xde-rust-ffi.h"
 
 #include <cogl/cogl.h>
+#include <graphene.h>
 #include <math.h>
 
 struct _XdeRoundedEffect {
@@ -22,6 +23,14 @@ struct _XdeRoundedEffect {
     float border_b;
     float border_a;
     float last_scale;
+    /* Exact affine mapping from actor-local logical coordinates to offscreen FBO texture UVs,
+     * derived from the exact paint_volume origin & offscreen texture size Mutter's
+     * ClutterOffscreenEffect uses (eliminates +6px FBO padding / asymmetric origin shift). */
+    float uv_origin_x;
+    float uv_origin_y;
+    float uv_step_x;
+    float uv_step_y;
+    gboolean has_uv_map;
     gboolean has_params;
     gboolean dirty;
 };
@@ -57,6 +66,86 @@ set_u1f (CoglPipeline *pipe, const char *name, float val)
     int loc = cogl_pipeline_get_uniform_location (pipe, name);
     if (loc >= 0)
         cogl_pipeline_set_uniform_1f (pipe, loc, val);
+}
+
+static void
+xde_rounded_effect_sync_uv_map (XdeRoundedEffect       *self,
+                                ClutterOffscreenEffect *effect,
+                                ClutterActor           *actor)
+{
+    CoglTexture *tex = clutter_offscreen_effect_get_texture (effect);
+    if (!tex || !actor)
+        return;
+
+    float tex_w = (float) MAX (1, (int) cogl_texture_get_width (tex));
+    float tex_h = (float) MAX (1, (int) cogl_texture_get_height (tex));
+    float rscale = clutter_actor_get_resource_scale (actor);
+    float fbo_scale = MAX (1.0f, ceilf (rscale));
+
+    ClutterActorBox raw_box = {
+        0.0f, 0.0f,
+        clutter_actor_get_width (actor),
+        clutter_actor_get_height (actor)
+    };
+    const ClutterPaintVolume *pv = clutter_actor_get_paint_volume (actor);
+    if (pv) {
+        graphene_point3d_t orig;
+        clutter_paint_volume_get_origin (pv, &orig);
+        float pw = clutter_paint_volume_get_width (pv);
+        float ph = clutter_paint_volume_get_height (pv);
+        if (pw > 0.5f && ph > 0.5f) {
+            raw_box.x1 = orig.x;
+            raw_box.y1 = orig.y;
+            raw_box.x2 = orig.x + pw;
+            raw_box.y2 = orig.y + ph;
+        }
+    }
+
+    /* Mutter 18 ClutterOffscreenEffect enlarges the actor-local paint box via
+     * x2 = ceilf(x2 + 0.75), x1 = x2 - trunc(w + 0.5) - 3 (+2px TL, +1px BR = +3 logical px).
+     * Cross-check against the live offscreen texture size so we stay 0.00px exact on
+     * Mutter 18 and gracefully fall back if another Mutter version uses tight pixel clamping. */
+    float bw = raw_box.x2 - raw_box.x1;
+    float bh = raw_box.y2 - raw_box.y1;
+    float rw = (float) (int) (bw >= 0.0f ? (bw + 0.5f) : (bw - 0.5f));
+    float rh = (float) (int) (bh >= 0.0f ? (bh + 0.5f) : (bh - 0.5f));
+    float ex2 = ceilf (raw_box.x2 + 0.75f);
+    float ey2 = ceilf (raw_box.y2 + 0.75f);
+    float ex1 = ex2 - rw - 3.0f;
+    float ey1 = ey2 - rh - 3.0f;
+
+    float off_x = 0.0f;
+    float off_y = 0.0f;
+    if (fabsf (ceilf ((ex2 - ex1) * fbo_scale) - tex_w) <= 1.5f &&
+        fabsf (ceilf ((ey2 - ey1) * fbo_scale) - tex_h) <= 1.5f) {
+        off_x = (float) (int) ex1;
+        off_y = (float) (int) ey1;
+    } else {
+        ClutterActorBox clamped = raw_box;
+        clutter_actor_box_clamp_to_pixel (&clamped);
+        off_x = (float) (int) clamped.x1;
+        off_y = (float) (int) clamped.y1;
+    }
+
+    /* Actor-local (x, y) renders into FBO texel ((x - off_x) * fbo_scale, (y - off_y) * fbo_scale).
+     * Therefore u(x) = uv_origin_x + x * uv_step_x, and x(u) = (u - uv_origin_x) / uv_step_x. */
+    float u0 = (-off_x * fbo_scale) / tex_w;
+    float v0 = (-off_y * fbo_scale) / tex_h;
+    float du = fbo_scale / tex_w;
+    float dv = fbo_scale / tex_h;
+
+    if (!self->has_uv_map ||
+        fabsf (self->uv_origin_x - u0) > 1e-6f ||
+        fabsf (self->uv_origin_y - v0) > 1e-6f ||
+        fabsf (self->uv_step_x - du) > 1e-7f ||
+        fabsf (self->uv_step_y - dv) > 1e-7f) {
+        self->uv_origin_x = u0;
+        self->uv_origin_y = v0;
+        self->uv_step_x = du;
+        self->uv_step_y = dv;
+        self->has_uv_map = TRUE;
+        self->dirty = TRUE;
+    }
 }
 
 static void
@@ -124,7 +213,14 @@ xde_rounded_effect_paint_target (ClutterOffscreenEffect *effect,
         }
     }
 
+    if (actor)
+        xde_rounded_effect_sync_uv_map (self, effect, actor);
+
     if (self->dirty) {
+        float step_x = self->has_uv_map ? self->uv_step_x : self->u.pixel_step_x;
+        float step_y = self->has_uv_map ? self->uv_step_y : self->u.pixel_step_y;
+        float orig_x = self->has_uv_map ? self->uv_origin_x : 0.0f;
+        float orig_y = self->has_uv_map ? self->uv_origin_y : 0.0f;
         set_u1f (pipe, "bounds_left", self->u.bounds_x1);
         set_u1f (pipe, "bounds_top", self->u.bounds_y1);
         set_u1f (pipe, "bounds_right", self->u.bounds_x2);
@@ -132,13 +228,15 @@ xde_rounded_effect_paint_target (ClutterOffscreenEffect *effect,
         set_u1f (pipe, "clip_radius", self->u.clip_radius);
         set_u1f (pipe, "border_width", self->u.border_width);
         set_u1f (pipe, "exponent", self->u.exponent);
-        set_u1f (pipe, "pixel_step_x", self->u.pixel_step_x);
-        set_u1f (pipe, "pixel_step_y", self->u.pixel_step_y);
+        set_u1f (pipe, "pixel_step_x", step_x);
+        set_u1f (pipe, "pixel_step_y", step_y);
         set_u1f (pipe, "border_r", self->border_r);
         set_u1f (pipe, "border_g", self->border_g);
         set_u1f (pipe, "border_b", self->border_b);
         set_u1f (pipe, "border_a", self->border_a);
         set_u1f (pipe, "scale_factor", MAX (1.0f, self->last_scale));
+        set_u1f (pipe, "uv_origin_x", orig_x);
+        set_u1f (pipe, "uv_origin_y", orig_y);
         self->dirty = FALSE;
     }
 
@@ -153,6 +251,11 @@ xde_rounded_effect_set_actor (ClutterActorMeta *meta,
     XdeRoundedEffect *self = XDE_ROUNDED_EFFECT (meta);
     self->last_aw = 0.0f;
     self->last_ah = 0.0f;
+    self->uv_origin_x = 0.0f;
+    self->uv_origin_y = 0.0f;
+    self->uv_step_x = 0.0f;
+    self->uv_step_y = 0.0f;
+    self->has_uv_map = FALSE;
     self->dirty = TRUE;
     CLUTTER_ACTOR_META_CLASS (xde_rounded_effect_parent_class)->set_actor (meta, actor);
 }
@@ -172,6 +275,11 @@ xde_rounded_effect_init (XdeRoundedEffect *self)
     self->border_b = 1.0f;
     self->border_a = 0.14f;
     self->last_scale = 1.0f;
+    self->uv_origin_x = 0.0f;
+    self->uv_origin_y = 0.0f;
+    self->uv_step_x = 0.0f;
+    self->uv_step_y = 0.0f;
+    self->has_uv_map = FALSE;
     self->has_params = FALSE;
     self->last_aw = 0.0f;
     self->last_ah = 0.0f;

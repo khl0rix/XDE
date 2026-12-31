@@ -25,16 +25,31 @@ window.background {
     transition: background-color 160ms ease;
 }
 
-.sidebar-pane,
+window.background:not(.popup):not(.tooltip):not(.chromium),
+window.background.csd:not(.popup):not(.tooltip):not(.chromium) {
+    --window-radius: 0px;
+    border-radius: 0px;
+    outline: none;
+    outline-width: 0;
+}
+
+.sidebar-pane {
+    /* Edge-to-edge: square corners flush with window edge, zero top padding so headerbar
+     * sits completely flush against the top window border with zero 4px inset strip. */
+    background-color: rgba(233, 235, 239, 0.84);
+    margin: 0;
+    padding: 0;
+    border-radius: 0;
+    box-shadow: inset -1px 0 0 rgba(0, 0, 0, 0.11);
+    transition: background-color 160ms ease;
+}
+
 navigation-sidebar,
 placessidebar,
 list.navigation-sidebar {
-    /* Edge-to-edge: square corners flush with window edge, translucent tint
-     * so the glass shows through, hairline divider against the content. */
-    background-color: rgba(233, 235, 239, 0.84);
+    background-color: transparent;
     margin: 0;
     border-radius: 0;
-    box-shadow: inset -1px 0 0 rgba(0, 0, 0, 0.11);
     padding: 4px 0;
     transition: background-color 160ms ease;
 }
@@ -200,8 +215,8 @@ headerbar menubutton > button:not(.minimize):not(.maximize):not(.close) {
 
 .sidebar-pane headerbar button:not(.minimize):not(.maximize):not(.close),
 .sidebar-pane headerbar menubutton > button:not(.minimize):not(.maximize):not(.close) {
-    min-width: 24px;
-    min-height: 24px;
+    min-width: 22px;
+    min-height: 22px;
     padding: 0;
     margin: 0;
     background-color: transparent;
@@ -304,30 +319,72 @@ window.nautilus-window headerbar .nautilus-pathbar viewport {
     margin: 0;
 }
 
-window.nautilus-window headerbar .nautilus-pathbar button {
+window.nautilus-window headerbar .nautilus-pathbar button:not(.minimize):not(.maximize):not(.close),
+window.nautilus-window headerbar .nautilus-pathbar menubutton > button:not(.minimize):not(.maximize):not(.close) {
     min-height: 24px;
     min-width: 0;
     margin: 0;
-    padding: 0 6px;
+    padding: 0 7px;
     background: none;
-    border: 1px solid transparent;
+    background-color: transparent;
+    border: none;
     box-shadow: none;
     border-radius: 9999px;
     font-size: 12px;
 }
 
-window.nautilus-window headerbar .nautilus-pathbar button:hover,
-window.nautilus-window headerbar .nautilus-pathbar menubutton > button:checked {
-    background: rgba(0, 0, 0, 0.072);
+window.nautilus-window headerbar .nautilus-pathbar button:not(.minimize):not(.maximize):not(.close):hover,
+window.nautilus-window headerbar .nautilus-pathbar menubutton > button:not(.minimize):not(.maximize):not(.close):hover,
+window.nautilus-window headerbar .nautilus-pathbar menubutton > button:not(.minimize):not(.maximize):not(.close):checked {
+    background-color: rgba(0, 0, 0, 0.072);
+    border: none;
+    box-shadow: none;
 }
 
-window.nautilus-window headerbar .nautilus-pathbar button.current-dir,
-window.nautilus-window headerbar .nautilus-pathbar button.current-dir:hover,
-window.nautilus-window headerbar .nautilus-pathbar button.current-dir:active {
+window.nautilus-window headerbar .nautilus-pathbar button.current-dir:not(.minimize):not(.maximize):not(.close),
+window.nautilus-window headerbar .nautilus-pathbar button.current-dir:not(.minimize):not(.maximize):not(.close):hover,
+window.nautilus-window headerbar .nautilus-pathbar button.current-dir:not(.minimize):not(.maximize):not(.close):active {
     background: none;
-    border-color: transparent;
+    background-color: transparent;
+    border: none;
     box-shadow: none;
     font-weight: 600;
+}
+
+/* Nautilus 50 unified < | > history pill capsule (matches macOS 27 Finder Light) */
+window.nautilus-window .content-pane headerbar stack > widget > box:not(.linked) {
+    background-color: rgba(0, 0, 0, 0.052);
+    border: 1px solid rgba(0, 0, 0, 0.085);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.60);
+    border-radius: 9999px;
+    padding: 1px;
+    border-spacing: 0;
+}
+
+window.nautilus-window .content-pane headerbar stack > widget > box:not(.linked) > button:not(.minimize):not(.maximize):not(.close) {
+    min-height: 24px;
+    min-width: 26px;
+    padding: 0;
+    margin: 0;
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+    border-radius: 9999px;
+}
+
+window.nautilus-window .content-pane headerbar stack > widget > box:not(.linked) > button:not(.minimize):not(.maximize):not(.close):last-child {
+    box-shadow: inset 1px 0 0 rgba(0, 0, 0, 0.09);
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+}
+
+window.nautilus-window .content-pane headerbar stack > widget > box:not(.linked) > button:not(.minimize):not(.maximize):not(.close):first-child {
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
+}
+
+window.nautilus-window .content-pane headerbar stack > widget > box:not(.linked) > button:not(.minimize):not(.maximize):not(.close):hover {
+    background-color: rgba(0, 0, 0, 0.08);
 }
 
 window.nautilus-window headerbar .nautilus-pathbar button:focus-visible {
@@ -373,7 +430,41 @@ window.nautilus-window box.toolbar > entry:first-child ~ menubutton > button {
     border-radius: 9999px;
 }
 
-headerbar splitbutton > button,
+/* Unified single-capsule AdwSplitButton (e.g. Nautilus view-mode + dropdown) */
+headerbar splitbutton {
+    background-color: rgba(0, 0, 0, 0.052);
+    border: 1px solid rgba(0, 0, 0, 0.085);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.60);
+    border-radius: 9999px;
+    padding: 1px;
+}
+
+headerbar splitbutton > separator {
+    min-width: 1px;
+    margin: 5px 0;
+    background-color: rgba(0, 0, 0, 0.11);
+}
+
+headerbar splitbutton > button:not(.minimize):not(.maximize):not(.close),
+headerbar splitbutton > menubutton > button:not(.minimize):not(.maximize):not(.close) {
+    min-height: 24px;
+    min-width: 26px;
+    padding: 0 6px;
+    margin: 0;
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+    border-radius: 9999px;
+}
+
+headerbar splitbutton > button:not(.minimize):not(.maximize):not(.close):hover,
+headerbar splitbutton > menubutton > button:not(.minimize):not(.maximize):not(.close):hover,
+headerbar splitbutton > menubutton > button:not(.minimize):not(.maximize):not(.close):checked {
+    background-color: rgba(0, 0, 0, 0.09);
+    border: none;
+    box-shadow: none;
+}
+
 headerbar menubutton > button {
     margin: 0;
 }
@@ -479,8 +570,6 @@ bottom-sheet > dimming {
 
 floating-sheet > sheet,
 bottom-sheet > sheet,
-window.dialog,
-window.messagedialog,
 dialog,
 alertdialog,
 messagedialog,
@@ -493,6 +582,19 @@ alertdialog > contents {
     border: none;
     outline: none;
     box-shadow: none;
+}
+
+window.dialog,
+window.messagedialog,
+window.filechooser {
+    --window-radius: 0px;
+    background-color: rgba(250, 250, 252, 0.97);
+    background-image: none;
+    border-radius: 0px;
+    border: none;
+    outline: none;
+    outline-width: 0;
+    box-shadow: 0 0 0 14px transparent;
 }
 
 window.dialog .dialog-action-area,
@@ -648,20 +750,23 @@ ptyxis-window tabbar tab:selected {
     color: #1d1d1f;
 }
 
-popover.background > contents, popover.menu > contents,
-floating-sheet > sheet, bottom-sheet > sheet, window.dialog, window.messagedialog {
-    background-image: none;
-    border: 1px solid rgba(255,255,255,0.16);
-    text-shadow: none;
-}
 floating-sheet > sheet, bottom-sheet > sheet {
+    background-image: none;
+    border: 1px solid rgba(0, 0, 0, 0.14);
+    text-shadow: none;
     border-radius: 14px;
 }
 sheet > contents, dialog > contents, alertdialog > contents {
     border: none;
     box-shadow: none;
 }
-window.dialog, window.messagedialog { border: none; border-radius: 14px; }
+window.dialog, window.messagedialog, window.filechooser {
+    --window-radius: 0px;
+    border: none;
+    border-radius: 0px;
+    outline: none;
+    box-shadow: 0 0 0 14px transparent;
+}
 
 
 /* macOS 27 frosted glass for Files (Nautilus 50): edge-to-edge tinted sidebar, colourful icons, zero double-corner rim (Shell clips at 14px) */
@@ -1060,12 +1165,13 @@ window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tool
 dropdown popover > contents,
 combobox popover > contents {
     background-image: none;
-    background-color: rgba(250, 250, 252, 0.97);
+    background-color: rgba(250, 250, 252, 0.74);
     color: rgba(29, 29, 31, 0.96);
     border-radius: 12px;
-    border: 1px solid rgba(0, 0, 0, 0.162);
+    border: none;
     text-shadow: none;
-    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.24), 0 12px 30px rgba(0, 0, 0, 0.23);
+    box-shadow: none;
+    padding: 5px;
 }
 
 window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip) floating-sheet > dimming,
@@ -1093,11 +1199,14 @@ window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tool
 window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip).dialog,
 window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip).messagedialog,
 window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip).filechooser {
+    --window-radius: 0px;
     background-color: rgba(250, 250, 252, 0.97);
-    border-radius: 14px;
-    border: 1px solid rgba(0, 0, 0, 0.144);
+    border-radius: 0px;
+    border: none;
+    outline: none;
+    outline-width: 0;
     text-shadow: none;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 0 0 1px rgba(0, 0, 0, 0.24);
+    box-shadow: 0 0 0 14px transparent;
 }
 
 window.background.csd:not(.nautilus-window):not(.chromium):not(.popup):not(.tooltip).dialog headerbar,
@@ -1174,7 +1283,7 @@ popover.background > contents,
 popover.menu > contents,
 window.nautilus-window popover.background:not(.menu) > contents,
 window.nautilus-window popover.menu > contents {
-    border-radius: 13px;
+    border-radius: 12px;
     padding: 5px;
     background-color: rgba(250, 250, 252, 0.74);
     border: none;

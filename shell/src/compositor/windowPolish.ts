@@ -84,6 +84,7 @@ interface TrackedWindow {
 interface TrackedPopup {
     win: any;
     actor: any | null;
+    roundedEffect: any | null;
     blurred: boolean;
     signals: Array<{ obj: any; id: number }>;
 }
@@ -580,6 +581,7 @@ export class WindowPolish {
         const rec: TrackedPopup = {
             win,
             actor: null,
+            roundedEffect: null,
             blurred: false,
             signals: [],
         };
@@ -607,7 +609,8 @@ export class WindowPolish {
         const { win } = rec;
         const type = win.get_window_type();
         if (type !== Meta.WindowType.POPUP_MENU && type !== Meta.WindowType.DROPDOWN_MENU) {
-            if (rec.blurred) this._glass.detach(rec.actor);
+            if (rec.blurred && rec.actor) this._glass.detach(rec.actor);
+            this._detachPopupRounded(rec);
             rec.blurred = false;
             this._updateDockOverlap();
             return;
@@ -631,9 +634,22 @@ export class WindowPolish {
             });
         }
         const allowGlass = this._isWaylandAppPopup(win);
-        if (rec.blurred && !allowGlass) this._glass.detach(actor);
+        if (rec.blurred && !allowGlass) {
+            this._glass.detach(actor);
+            this._detachPopupRounded(rec);
+        }
         rec.blurred = allowGlass;
         this._syncPopupGlass(rec);
+    }
+
+    private _detachPopupRounded(rec: TrackedPopup): void {
+        if (rec.roundedEffect && isActorAlive(rec.actor)) {
+            try {
+                if (rec.roundedEffect.get_actor?.() === rec.actor)
+                    rec.actor.remove_effect(rec.roundedEffect);
+            } catch { /* ignore */ }
+        }
+        rec.roundedEffect = null;
     }
 
     private _updateDockOverlap(): void {
@@ -672,17 +688,37 @@ export class WindowPolish {
         const clipH = Math.min(actorH - clipY, Math.max(0, frame.height * sy));
         const visible = Boolean(actor.visible && !Main.overview.visible);
         const snap = this._pixelSnap(actor);
+        const cx = snap(clipX);
+        const cy = snap(clipY);
+        const cw = snap(clipX + clipW) - cx;
+        const ch = snap(clipY + clipH) - cy;
 
         this._glass.syncWindowGlass(
             actor,
-            snap(clipX),
-            snap(clipY),
-            snap(clipX + clipW) - snap(clipX),
-            snap(clipY + clipH) - snap(clipY),
+            cx,
+            cy,
+            cw,
+            ch,
             14,
             visible,
             MaterialTier.FrostedLiquidGlass,
         );
+
+        // Clip popup foreground to the exact same 14pt p=3.09 continuous squircle (border-free;
+        // XdeGlassEffect supplies the backdrop and edge lighting).
+        if (!rec.roundedEffect) {
+            const fx = createRoundedEffect();
+            if (fx) {
+                actor.add_effect_with_name('xde-rounded-corners', fx);
+                rec.roundedEffect = fx;
+            }
+        }
+        if (rec.roundedEffect) {
+            const shouldClip = visible && cw >= 10 && ch >= 10;
+            rec.roundedEffect.enabled = shouldClip;
+            if (shouldClip)
+                rec.roundedEffect.update(cx, cy, cx + cw, cy + ch, 14, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0);
+        }
     }
 
     private _untrackPopupWindow(win: any): void {
@@ -695,6 +731,7 @@ export class WindowPolish {
                 try { obj.disconnect(id); } catch { /* ignore */ }
             }
         }
+        this._detachPopupRounded(rec);
         if (rec.blurred && rec.actor)
             this._glass.detach(rec.actor);
     }

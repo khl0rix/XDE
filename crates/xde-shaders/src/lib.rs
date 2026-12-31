@@ -90,6 +90,10 @@ mod tests {
                 "{id:?} still has unflattened UBO/layout"
             );
             assert!(
+                !s.declarations.contains(" gl_"),
+                "{id:?} contains reserved GLSL `gl_` identifier"
+            );
+            assert!(
                 s.declarations.contains("vec4 xde_fs_eval(vec2 xde_uv)"),
                 "{id:?} missing wrapped xde_fs_eval"
             );

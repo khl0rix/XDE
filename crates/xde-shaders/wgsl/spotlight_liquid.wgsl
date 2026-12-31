@@ -196,6 +196,19 @@ fn eval_metaball_shadow(px: vec2<f32>, scale: f32) -> f32 {
     return clamp(1.0 - (1.0 - sh_main) * (1.0 - sh_c), 0.0, 0.85);
 }
 
+fn eval_metaball_hair(sd: f32, dir: vec2<f32>, scale: f32, behind: f32) -> f32 {
+    if (u.edge_shadow <= 0.001) {
+        return 0.0;
+    }
+    let line_w = max(1.0, 0.5 * scale);
+    let band = clamp(sd + 0.5, 0.0, 1.0) * clamp(line_w + 0.5 - sd, 0.0, 1.0);
+    if (band <= 0.0001) {
+        return 0.0;
+    }
+    let sides = (1.23 - 0.67 * behind) * pow(abs(dir.x), 1.4);
+    return clamp(u.edge_shadow * sides * (0.5 * scale / line_w) * band, 0.0, 0.68);
+}
+
 @fragment
 fn fs_main(@location(0) actor_uv: vec2<f32>) -> @location(0) vec4<f32> {
     let _abi_keep = (u.pointer_x + u.pointer_active + u.ior + u.carve_depth) * 0.0;
@@ -204,16 +217,25 @@ fn fs_main(@location(0) actor_uv: vec2<f32>) -> @location(0) vec4<f32> {
     let scale = max(u.scale_factor, 1.0);
 
     let sd = scene_sdf(px);
-    let aa = 1.05;
+    let aa = 1.15;
     let alpha = 1.0 - smoothstep(-aa * 0.5, aa * 0.5, sd);
     let op = clamp(u.opacity_factor, 0.0, 1.0);
+    let line_w = max(1.0, 0.5 * scale);
 
     if (alpha <= 0.001) {
-        if (u.shadow_alpha > 0.001) {
-            let sh = eval_metaball_shadow(px, scale) * op;
-            if (sh > 0.0005) {
-                return vec4<f32>(0.0, 0.0, 0.0, sh);
-            }
+        var hair: f32 = 0.0;
+        if (u.edge_shadow > 0.001 && sd < line_w + 0.6) {
+            let eps_e = 0.75 * scale;
+            let gx_e = scene_sdf(px + vec2<f32>(eps_e, 0.0)) - scene_sdf(px - vec2<f32>(eps_e, 0.0));
+            let gy_e = scene_sdf(px + vec2<f32>(0.0, eps_e)) - scene_sdf(px - vec2<f32>(0.0, eps_e));
+            let dir_e = normalize(vec2<f32>(gx_e, gy_e) + vec2<f32>(0.00001, 0.0));
+            let behind_e = luma709(sample_backdrop(actor_uv, 0.0).rgb);
+            hair = eval_metaball_hair(sd, dir_e, scale, behind_e);
+        }
+        let sh = select(0.0, eval_metaball_shadow(px, scale), u.shadow_alpha > 0.001);
+        let outside = (1.0 - (1.0 - hair) * (1.0 - sh)) * op;
+        if (outside > 0.0005) {
+            return vec4<f32>(0.0, 0.0, 0.0, outside);
         }
         return vec4<f32>(0.0);
     }
@@ -225,10 +247,10 @@ fn fs_main(@location(0) actor_uv: vec2<f32>) -> @location(0) vec4<f32> {
 
     let dist_in = max(0.0, -sd);
     let d_log = dist_in / scale;
-    let bezel_w = clamp(16.5 * scale, 10.0 * scale, max(u.pill_hh * 0.85, 10.0 * scale));
+    let bezel_w = clamp(15.5 * scale, 10.0 * scale, max(u.pill_hh * 0.82, 10.0 * scale));
     let t_edge = clamp(1.0 - dist_in / bezel_w, 0.0, 1.0);
     let bevel_pow = clamp(u.bevel_power, 1.5, 4.0);
-    let reach_px = min(38.0 * scale, max(u.pill_hh * 1.15, 16.0 * scale)) * pow(t_edge, bevel_pow) * u.strength;
+    let reach_px = min(26.0 * scale, max(u.pill_hh * 0.86, 14.0 * scale)) * pow(t_edge, bevel_pow) * u.strength;
     let lip_px = u.outer_lip * scale * (1.0 - smoothstep(0.0, 2.5 * scale, dist_in)) * u.strength;
 
     let disp_px = dir * (lip_px - reach_px);
@@ -237,8 +259,7 @@ fn fs_main(@location(0) actor_uv: vec2<f32>) -> @location(0) vec4<f32> {
     let grazing = pow(t_edge, 1.75);
 
     let eff_blur = clamp(u.blur_mix, 0.0, 1.0);
-    let rim_focus = smoothstep(0.16, 0.92, grazing) * 0.68;
-    let local_blur = eff_blur * (1.0 - rim_focus);
+    let local_blur = eff_blur;
     let dispersion = clamp(u.rgb_fringing, 0.0, 0.25) * (0.25 + 0.75 * smoothstep(0.04, 0.65, grazing));
 
     let behind_rgb = sample_backdrop(actor_uv, 0.0).rgb;
@@ -291,54 +312,43 @@ fn fs_main(@location(0) actor_uv: vec2<f32>) -> @location(0) vec4<f32> {
         rgb += (vec3<f32>(1.0) - rgb) * (u.caustic_strength * c_light * (0.20 + 0.80 * face));
     }
 
-    // Authentic macOS 27 physical-pixel-anchored dual-layer crystal rim
-    let px_unit = mix(1.0, scale, 0.25);
-    let d_edge = dist_in / px_unit;
+    // Yadokari + macOS 27 spatially-separated interior specular rim (zero interior dark collar!)
+    let behind_luma = luma709(behind_rgb);
     if (u.specular_strength > 0.001) {
         let ny2 = dir.y * dir.y;
-        let corner_gate = smoothstep(0.18, 0.72, abs(dir.y));
-        let diag_tl = pow(max(dot(dir, vec2<f32>(-0.62, -0.78)), 0.0), 4.5) * corner_gate;
-        let diag_br = pow(max(dot(dir, vec2<f32>(0.62, 0.78)), 0.0), 4.5) * corner_gate * 0.92;
-        let facing = clamp(0.02 + max(ny2 * 0.94, max(diag_tl, diag_br) * 1.02), 0.0, 1.08);
-        let top_bias = mix(0.92, 1.0, smoothstep(-0.65, 0.65, -dir.y));
+        let diag_tl = pow(max(dot(dir, vec2<f32>(-0.7071, -0.7071)), 0.0), 4.4);
+        let diag_br = pow(max(dot(dir, vec2<f32>(0.7071, 0.7071)), 0.0), 4.8) * 0.86;
+        let diag_peak = max(diag_tl, diag_br);
+        let facing = clamp(0.14 + 0.30 * ny2 + 0.38 * smoothstep(0.94, 1.0, abs(dir.y)) + diag_peak * 0.46, 0.0, 1.05);
+        let lobe = clamp(max(ny2 * 0.70, diag_peak), 0.0, 1.0);
 
-        let rim_d = d_edge - 0.72;
-        let core_w = mix(0.95, 1.32, clamp(facing, 0.0, 1.0));
-        let core_cov = smoothstep(-0.34, 0.42, rim_d) * (1.0 - smoothstep(core_w * 0.46, core_w + 0.44, rim_d));
-        let bevel_glow = smoothstep(-0.22, 0.55, rim_d) * 0.14 * exp(-max(d_log - 0.6, 0.0) / max(u.rim_glow_len, 0.6));
+        let in_line = 1.0 - smoothstep(0.85, 1.15, d_log);
+        let ease_line = max(0.28, 1.0 - u.rim_ease * face);
+        let line_val = mix(0.40, 0.104, clamp(d_log, 0.0, 1.0)) * in_line * ease_line;
+        let glow_val = 0.152 * exp(-d_log / max(u.rim_glow_len, 0.6)) * (1.0 - in_line) * max(0.18, 1.0 - 0.70 * face);
 
-        let rim_hue = clamp(rgb / max(face, 0.05), vec3<f32>(0.0), vec3<f32>(1.55));
-        let rim_light = mix(vec3<f32>(1.0), rim_hue, 0.24);
-        let ease_line = mix(0.94, max(0.42, 1.0 - 0.60 * u.rim_ease), smoothstep(0.36, 0.92, face));
-        let ease_glow = max(0.24, 1.0 - 0.62 * face);
-
-        let spec = clamp(
-            (core_cov * 0.50 * facing * ease_line + bevel_glow * (0.08 + 0.92 * max(ny2, max(diag_tl, diag_br))) * ease_glow)
-                * top_bias * u.specular_strength * alpha,
-            0.0,
-            0.72,
-        );
+        let rim_hue = clamp(rgb / max(face, 0.02), vec3<f32>(0.0), vec3<f32>(1.85));
+        let rim_light = mix(vec3<f32>(1.0), rim_hue, 0.50);
         rgb = clamp(
-            vec3<f32>(1.0) - (vec3<f32>(1.0) - rgb) * (vec3<f32>(1.0) - rim_light * spec),
+            rgb + rim_light * (line_val * facing * u.specular_strength + glow_val * lobe * u.specular_strength),
             vec3<f32>(0.0),
             vec3<f32>(1.0),
         );
-    }
 
-    // Physical ~1px outermost hairline: crisp dark on dark/midtone, delicate silver-grey on white
-    if (u.edge_shadow > 0.001) {
-        let od = 1.0 - smoothstep(0.30, 1.18, d_edge);
-        let bright_bg = smoothstep(0.42, 0.90, max(luma709(behind_rgb), face));
-        let dark_amt = mix(1.05, 0.36, bright_bg) * u.edge_shadow * od;
-        rgb *= 1.0 - clamp(dark_amt, 0.0, 0.45);
+        let dir_hit = dot(dir, vec2<f32>(-0.7071, -0.7071)) * in_line;
+        if (dir_hit > 0.0) {
+            rgb = mix(rgb, vec3<f32>(1.0), clamp(0.18 * u.specular_strength * ease_line * dir_hit, 0.0, 0.30));
+        }
     }
 
     rgb = clamp(rgb + vec3<f32>(ign_dither(px) * (1.2 / 255.0) + _abi_keep), vec3<f32>(0.0), vec3<f32>(1.0));
     let final_a = alpha * op;
-    if (u.shadow_alpha > 0.001 && final_a < 0.999) {
-        let sh = eval_metaball_shadow(px, scale);
-        let sh_a = sh * (1.0 - final_a) * op;
-        return vec4<f32>(rgb * final_a, final_a + sh_a);
+    if (final_a < 0.999) {
+        let hair = eval_metaball_hair(sd, dir, scale, behind_luma);
+        let sh = select(0.0, eval_metaball_shadow(px, scale), u.shadow_alpha > 0.001);
+        let outside = 1.0 - (1.0 - hair) * (1.0 - sh);
+        let ext_a = (1.0 - final_a) * outside * op;
+        return vec4<f32>(rgb * final_a, final_a + ext_a);
     }
     return vec4<f32>(rgb * final_a, final_a);
 }
